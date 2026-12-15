@@ -339,7 +339,7 @@ export default function OfflineAnalysisPreparation({
       <div className="mt-4 rounded-md border border-slate-200 bg-slate-50 p-3">
         <dl className="space-y-1.5">
           <div className={ROW_CLASS}>
-            <dt className={ROW_LABEL_CLASS}>凭证字段：</dt>
+              <dt className={ROW_LABEL_CLASS}>核对字段：</dt>
             <dd className={ROW_VALUE_CLASS}>
               {evidenceReady ? '已达到最低输入' : '仍需补充或确认'}
             </dd>
@@ -385,7 +385,7 @@ export default function OfflineAnalysisPreparation({
 
       {/* ---------- 1. 已确认凭证信息 ---------- */}
       <div data-testid="confirmed-facts" className="mt-6">
-        <h3 className={BLOCK_HEADING_CLASS}>已确认凭证信息</h3>
+          <h3 className={BLOCK_HEADING_CLASS}>已确认字段信息</h3>
         <p className={BLOCK_NOTE_CLASS}>
           来自「字段核对」中你已确认的信息；手工录入、填写依据与确认状态分别标注，不代表事实已被独立验证。
         </p>
@@ -403,7 +403,7 @@ export default function OfflineAnalysisPreparation({
             ))}
           </ul>
         ) : (
-          <p className={EMPTY_TEXT_CLASS}>暂无已确认的凭证字段</p>
+          <p className={EMPTY_TEXT_CLASS}>暂无已确认的核对字段</p>
         )}
       </div>
 
@@ -472,7 +472,7 @@ export default function OfflineAnalysisPreparation({
 
         {/* 3.1 凭证字段阻塞 */}
         {analysisInput.blockers.length > 0 ? (
-          <SubBlock heading="凭证字段阻塞">
+          <SubBlock heading="字段输入阻塞">
             <ul className="space-y-1">
               {analysisInput.blockers.map((blocker) => (
                 <BlockerLine key={`${blocker.key}-${blocker.reason}`} blocker={blocker} />

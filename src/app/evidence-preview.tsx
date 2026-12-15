@@ -1,6 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  createEvidenceFileLoader,
+  EVIDENCE_ACCEPT,
+  type LoadedEvidence,
+} from '@/lib/evidence-file';
 import type { LocalMaterial } from '@/types/extraction';
 
 /**
@@ -12,48 +17,9 @@ import type { LocalMaterial } from '@/types/extraction';
  *   · **不发起任何网络请求**，不上传、不写入 localStorage/sessionStorage；
  *   · 不做 OCR、不做 AI 分析、不做数据库读写。
  *
- * 对象 URL 生命周期（集中在此文件内，便于审查）：
- *   · 创建：校验通过后创建，并把当前 URL 存入 objectUrlRef；
- *   · 替换：先成功创建新 URL，再释放旧 URL；失败时保留旧预览；
- *   · 移除：释放 URL 并清空状态；
- *   · 卸载：useEffect 清理函数释放仍存在的 URL。
- *   替换完成后只保留一个对象 URL，且不会在渲染过程中重复创建。
+ * evidence-file loader 在图片解码或 PDF 标识检查完成后才替换当前预览；
+ * 新选择、移除和卸载使旧检查失效并回收对象 URL，失败保留原材料。
  */
-
-/** 单文件上限：10 MiB */
-const MAX_FILE_SIZE = 10 * 1024 * 1024;
-
-/** 文件选择框的 accept 属性，精确限定四类 MIME */
-const ACCEPT_ATTR = 'image/jpeg,image/png,image/webp,application/pdf';
-
-/** 允许的 MIME 白名单 */
-const ALLOWED_MIME_TYPES = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'application/pdf',
-]);
-
-/** MIME → 人类可读的类型名称 */
-const TYPE_LABELS: Record<string, string> = {
-  'image/jpeg': 'JPEG 图片',
-  'image/png': 'PNG 图片',
-  'image/webp': 'WebP 图片',
-  'application/pdf': 'PDF 文档',
-};
-
-type FileKind = 'image' | 'pdf';
-
-type SelectedEvidence = {
-  /** 浏览器内存中的文件对象本身，不持久化 */
-  file: File;
-  /** 本地对象 URL */
-  objectUrl: string;
-  /** 预览方式 */
-  kind: FileKind;
-  /** 类型的中文名称 */
-  typeLabel: string;
-};
 
 /** 把字节数格式化为易读形式 */
 function formatFileSize(bytes: number): string {
@@ -68,27 +34,6 @@ function formatFileSize(bytes: number): string {
   return `${megabytes.toFixed(megabytes < 10 ? 1 : 2)} MB`;
 }
 
-/**
- * 校验单个文件。
- * 返回 null 表示通过；返回字符串表示不通过，内容为面向用户的中文说明。
- */
-function validateFile(file: File): string | null {
-  // 部分系统/浏览器不提供 MIME 信息，此时无法确认类型，按不支持处理
-  if (file.type === '') {
-    return `无法确定该文件的类型，因此不能预览。请选择 JPEG、PNG、WebP 图片或 PDF 文件。`;
-  }
-
-  if (!ALLOWED_MIME_TYPES.has(file.type)) {
-    return `不支持该文件类型（${file.type}）。当前仅支持 JPEG、PNG、WebP 图片与 PDF 文件。`;
-  }
-
-  if (file.size > MAX_FILE_SIZE) {
-    return `文件为 ${formatFileSize(file.size)}，超过 10 MiB 上限。请选择更小的文件。`;
-  }
-
-  return null;
-}
-
 export default function EvidencePreview({
   onMaterialChange,
   demoMode = false,
@@ -98,37 +43,33 @@ export default function EvidencePreview({
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
 
-  /**
-   * 当前存活的对象 URL。
-   * 用 ref 而非 state 保存，避免它参与渲染比较；状态里只保留展示所需的数据。
-   */
-  const objectUrlRef = useRef<string | null>(null);
+  const loaderRef = useRef<ReturnType<typeof createEvidenceFileLoader> | null>(null);
 
-  const [selected, setSelected] = useState<SelectedEvidence | null>(null);
+  const [selected, setSelected] = useState<LoadedEvidence | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
   /** PDF 内嵌预览失败时置为 true，改用文本占位 */
   const [pdfEmbedFailed, setPdfEmbedFailed] = useState(false);
 
-  /** 释放当前对象 URL（若存在）。可安全重复调用。 */
-  const releaseObjectUrl = useCallback(() => {
-    if (objectUrlRef.current !== null) {
-      URL.revokeObjectURL(objectUrlRef.current);
-      objectUrlRef.current = null;
-    }
-  }, []);
-
-  /** 卸载时释放仍存活的对象 URL，避免内存泄漏 */
+  /** 每次挂载创建独立 loader；旧交易的迟到检查不能发布到新交易。 */
   useEffect(() => {
+    const loader = createEvidenceFileLoader();
+    loaderRef.current = loader;
     return () => {
-      releaseObjectUrl();
+      loader.dispose();
+      if (loaderRef.current === loader) loaderRef.current = null;
     };
-  }, [releaseObjectUrl]);
+  }, []);
 
   useEffect(() => {
     const input = inputRef.current;
     if (!input) return;
-    const handleCancel = () => setNotice('已取消选择，现有凭证与核对内容保持原样。');
+    const handleCancel = () => {
+      loaderRef.current?.cancelPending();
+      setChecking(false);
+      setNotice('已取消选择，现有凭证与核对内容保持原样。');
+    };
     input.addEventListener('cancel', handleCancel);
     return () => input.removeEventListener('cancel', handleCancel);
   }, []);
@@ -141,39 +82,33 @@ export default function EvidencePreview({
   }, []);
 
   const handleFileChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
+    async (event: React.ChangeEvent<HTMLInputElement>) => {
       if (demoMode) return;
       const file = event.target.files?.[0] ?? null;
+      const loader = loaderRef.current;
+      if (!loader) return;
+      resetInputValue();
 
       if (file === null) {
+        loader.cancelPending();
+        setChecking(false);
         setNotice('已取消选择，现有凭证与核对内容保持原样。');
         return;
       }
 
-      const validationMessage = validateFile(file);
-
-      if (validationMessage !== null) {
-        setError(`${validationMessage} 现有凭证与核对内容已保留。`);
+      const replacing = loader.getCurrent() !== null;
+      setChecking(true);
+      setError(null);
+      setNotice(null);
+      const outcome = await loader.select(file);
+      if (loaderRef.current !== loader || !loader.isLatest(outcome.generation)) return;
+      setChecking(false);
+      if (outcome.status === 'cancelled') return;
+      if (outcome.status === 'error') {
+        setError(`${outcome.message} 现有凭证、字段确认与摘要已保留。`);
         setNotice(null);
-        resetInputValue();
         return;
       }
-
-      let objectUrl: string;
-      let materialId: string;
-      try {
-        materialId = crypto.randomUUID();
-        objectUrl = URL.createObjectURL(file);
-      } catch {
-        setError('无法建立本地预览，现有凭证与核对内容已保留，请重新选择。');
-        setNotice(null);
-        resetInputValue();
-        return;
-      }
-      const replacing = objectUrlRef.current !== null;
-      releaseObjectUrl();
-      objectUrlRef.current = objectUrl;
-
       setError(null);
       setNotice(
         replacing
@@ -181,31 +116,27 @@ export default function EvidencePreview({
           : '凭证已在本地打开。请对照填写字段，并为每个字段选择填写依据。',
       );
       setPdfEmbedFailed(false);
-      setSelected({
-        file,
-        objectUrl,
-        kind: file.type === 'application/pdf' ? 'pdf' : 'image',
-        typeLabel: TYPE_LABELS[file.type] ?? file.type,
-      });
-      onMaterialChange({ id: materialId, name: file.name });
+      setSelected(outcome.evidence);
+      onMaterialChange(outcome.evidence.material);
     },
-    [demoMode, onMaterialChange, releaseObjectUrl, resetInputValue],
+    [demoMode, onMaterialChange, resetInputValue],
   );
 
   const handleRemove = useCallback(() => {
-    releaseObjectUrl();
+    loaderRef.current?.clear();
+    setChecking(false);
     setSelected(null);
     setError(null);
     setNotice('凭证已移除。依赖它的字段保留为待核对草稿。');
     setPdfEmbedFailed(false);
     resetInputValue();
     onMaterialChange(null);
-  }, [onMaterialChange, releaseObjectUrl, resetInputValue]);
+  }, [onMaterialChange, resetInputValue]);
 
   /**
    * 替换：清空 input 值后重新打开文件选择框。
    * 无论用户是否最终选中文件，现有预览都保持不变；选中新文件时走 handleFileChange
-   * 的「先建立新 URL、再释放旧 URL」路径。
+   * 的验证路径；验证成功前保留现有材料。
    */
   const handleReplace = useCallback(() => {
     resetInputValue();
@@ -217,6 +148,7 @@ export default function EvidencePreview({
   return (
     <section
       aria-labelledby="evidence-heading"
+      aria-busy={checking}
       className="mt-8 rounded-lg border border-slate-200 bg-white p-4 sm:p-5"
     >
       <h2
@@ -253,7 +185,11 @@ export default function EvidencePreview({
           type="file"
           data-testid="evidence-file-input"
           disabled={demoMode}
-          accept={ACCEPT_ATTR}
+          accept={EVIDENCE_ACCEPT}
+          onClick={() => {
+            loaderRef.current?.cancelPending();
+            setChecking(false);
+          }}
           onChange={handleFileChange}
           aria-describedby={hasError ? 'evidence-hint evidence-error' : 'evidence-hint'}
           aria-invalid={hasError || undefined}
@@ -269,6 +205,11 @@ export default function EvidencePreview({
           className="mt-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm leading-relaxed text-red-800"
         >
           {error}
+        </p>
+      )}
+      {checking && (
+        <p role="status" data-testid="evidence-checking" className="mt-3 text-sm leading-relaxed text-slate-600">
+          正在本地检查文件，原有凭证与核对内容暂时保留。你可以选择另一份文件。
         </p>
       )}
       {notice && (
@@ -303,8 +244,8 @@ export default function EvidencePreview({
                   当前浏览器无法内嵌预览该 PDF
                 </p>
                 <p className="mt-2 max-w-md text-xs leading-relaxed text-slate-500">
-                  这不是文件损坏，也不代表文件已被解析——页面只是没有可用的内嵌
-                  PDF 查看器。请用本地 PDF 阅读器打开查看内容。
+                  无法内嵌预览不等于文件损坏。本页只检查了 PDF 文件标识，
+                  尚未解析文档内容；请用本地 PDF 阅读器核对是否能够完整打开。
                 </p>
               </div>
             ) : (
@@ -319,7 +260,7 @@ export default function EvidencePreview({
             {selected.kind === 'pdf' && !pdfEmbedFailed && (
               <p className="mt-2 text-xs leading-relaxed text-slate-500">
                 部分浏览器不提供内嵌 PDF 查看器。若上方区域为空白，请改用本地 PDF
-                阅读器打开该文件；页面并未解析其内容。
+                阅读器打开该文件；页面仅检查 PDF 标识，并未验证文档是否完整。
               </p>
             )}
           </div>

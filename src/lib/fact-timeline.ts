@@ -20,6 +20,10 @@
 import type { ExtractedField } from '@/types/extraction';
 import type { UserCaseContext } from '@/types/user-case';
 import { canConfirmField, formatFieldBasis } from '@/lib/field-provenance';
+import {
+  fieldSourceKind,
+  type AISummaryFieldSourceKind,
+} from '@/types/ai-summary';
 
 /** 条目来源。界面必须把它显示成「凭证字段」或「用户填写」。 */
 export type FactTimelineSource = 'evidence' | 'user';
@@ -43,6 +47,8 @@ export type FactTimelineItem = {
   value: string;
   /** 来源：凭证字段 / 用户填写 */
   source: FactTimelineSource;
+  /** 不含材料标识的真实来源类别；用户陈述用 source=user 单独表达。 */
+  sourceKind: AISummaryFieldSourceKind;
   /** 该条目的状态 */
   status: FactTimelineStatus;
   /**
@@ -56,7 +62,7 @@ export type FactTimelineItem = {
 
 /** 来源 → 中文标签。界面必须显示文本，不能只靠颜色区分。 */
 export const FACT_TIMELINE_SOURCE_LABELS: Record<FactTimelineSource, string> = {
-  evidence: '凭证字段',
+  evidence: '核对字段',
   user: '用户填写',
 };
 
@@ -99,6 +105,7 @@ function findConfirmedTransactionDate(fields: ExtractedField[]): {
   value: string | null;
   unknown: boolean;
   basisLabel?: string;
+  sourceKind?: AISummaryFieldSourceKind;
 } {
   const field = fields.find((item) => item.key === 'transactionDate');
   if (field === undefined || !field.confirmed || !canConfirmField(field)) {
@@ -106,12 +113,18 @@ function findConfirmedTransactionDate(fields: ExtractedField[]): {
   }
   if (field.value === null) {
     // 已确认，但没有值 —— 用户明确确认「这一项未知」。
-    return { present: true, value: null, unknown: true, basisLabel: formatFieldBasis(field) };
+    return {
+      present: true, value: null, unknown: true,
+      basisLabel: formatFieldBasis(field), sourceKind: fieldSourceKind(field),
+    };
   }
   const value = text(field.value);
   // 空白串是不可用输入，不冒充用户明确确认未知的 null。
   if (value === null) return { present: false, value: null, unknown: false };
-  return { present: true, value, unknown: false, basisLabel: formatFieldBasis(field) };
+  return {
+    present: true, value, unknown: false,
+    basisLabel: formatFieldBasis(field), sourceKind: fieldSourceKind(field),
+  };
 }
 
 /**
@@ -139,6 +152,7 @@ export function buildFactTimeline(
       label: '交易时间',
       value: transaction.value,
       source: 'evidence',
+      sourceKind: transaction.sourceKind ?? 'unknown',
       status: 'known',
       note: transaction.basisLabel,
     });
@@ -148,6 +162,7 @@ export function buildFactTimeline(
       label: '交易时间',
       value: '尚未提供',
       source: 'evidence',
+      sourceKind: transaction.sourceKind ?? 'unknown',
       status: 'unknown',
       note: transaction.basisLabel,
     });
@@ -162,6 +177,7 @@ export function buildFactTimeline(
       label: '发现问题',
       value: discovered, // 原文照录
       source: 'user',
+      sourceKind: 'unknown',
       status: 'known',
       // 没有数字 → 可以确定用户没给具体日期。有数字时不断言它是日期。
       ...(hasDigit(discovered) ? {} : { note: NO_CONCRETE_DATE_NOTE }),
@@ -176,6 +192,7 @@ export function buildFactTimeline(
       label: '事情经过',
       value: description, // 原文照录，不改写、不摘要
       source: 'user',
+      sourceKind: 'unknown',
       status: 'known',
       ...(hasDigit(description) ? {} : { note: NO_CONCRETE_DATE_NOTE }),
     });
@@ -189,6 +206,7 @@ export function buildFactTimeline(
       label: '商家回应',
       value: responseSummary, // 原文照录
       source: 'user',
+      sourceKind: 'unknown',
       status: 'known',
     });
   }

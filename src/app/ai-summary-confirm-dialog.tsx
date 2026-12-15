@@ -41,6 +41,7 @@ import { useEffect, useRef } from 'react';
 
 import {
   AI_SUMMARY_PRIVACY_NOTICE,
+  AI_SUMMARY_FIELD_SOURCE_LABELS,
   AI_SUMMARY_USER_CONTEXT_KEYS,
   AI_SUMMARY_USER_CONTEXT_LABELS,
 } from '@/types/ai-summary';
@@ -183,14 +184,15 @@ function SummaryInputPreview({ input }: { input: AISummaryInput }) {
     >
       <p className="font-semibold text-ocean-deep">本次实际选用内容完整预览</p>
       <div>
-        <p className="font-medium">已确认凭证字段</p>
+        <p className="font-medium">已确认字段（按来源区分）</p>
         {input.confirmedFields.length === 0 ? (
           <p>（无）</p>
         ) : (
           <ul className="mt-1 space-y-1">
             {input.confirmedFields.map((field) => (
               <li key={field.key} className="break-words whitespace-pre-wrap">
-                {field.label}：{field.value}
+                {field.label}：{field.value}（来源：
+                {AI_SUMMARY_FIELD_SOURCE_LABELS[field.sourceKind]}）
               </li>
             ))}
           </ul>
@@ -220,7 +222,9 @@ function SummaryInputPreview({ input }: { input: AISummaryInput }) {
             {input.timeline.map((item, index) => (
               <li key={index} className="break-words whitespace-pre-wrap">
                 {item.label}：{item.value}（
-                {item.source === 'evidence' ? '凭证字段' : '用户填写'}，{item.status}）
+                {item.source === 'user'
+                  ? '用户填写'
+                  : AI_SUMMARY_FIELD_SOURCE_LABELS[item.sourceKind]}，{item.status}）
               </li>
             ))}
           </ul>

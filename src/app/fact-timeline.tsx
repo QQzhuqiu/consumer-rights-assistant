@@ -16,6 +16,7 @@
 import { useMemo } from 'react';
 
 import type { ExtractedField } from '@/types/extraction';
+import { AI_SUMMARY_FIELD_SOURCE_LABELS } from '@/types/ai-summary';
 import type { UserCaseContext } from '@/types/user-case';
 import {
   EMPTY_TIMELINE_TEXT,
@@ -82,7 +83,9 @@ export default function FactTimeline({ fields, userContext }: FactTimelineProps)
                   <span
                     className={`rounded px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset ${SOURCE_BADGE_CLASS[item.source]}`}
                   >
-                    {FACT_TIMELINE_SOURCE_LABELS[item.source]}
+                    {item.source === 'user'
+                      ? FACT_TIMELINE_SOURCE_LABELS.user
+                      : AI_SUMMARY_FIELD_SOURCE_LABELS[item.sourceKind]}
                   </span>
                   <span className="rounded bg-white px-1.5 py-0.5 text-xs font-medium text-slate-600 ring-1 ring-inset ring-slate-200">
                     {FACT_TIMELINE_STATUS_LABELS[item.status]}
@@ -110,8 +113,8 @@ export default function FactTimeline({ fields, userContext }: FactTimelineProps)
       )}
 
       <p className="mt-3 text-xs leading-relaxed text-slate-500">
-        「凭证字段」来自字段核对区中<strong className="font-semibold">已确认</strong>的字段；
-        「用户填写」是你自己在事实陈述里写下的原文，两者不会混为一谈。
+        交易日期按凭记忆、对照材料手填或合成示例等来源分别标注；
+        用户确认只表示已核对，不代表独立验证。「用户填写」是你在事实陈述里写下的原文。
       </p>
     </section>
   );

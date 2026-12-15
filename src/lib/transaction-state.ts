@@ -2,6 +2,12 @@ import { createInitialFields } from '@/lib/extraction-fixture';
 import { createBlankFields, invalidateMaterialFields } from '@/lib/field-provenance';
 import type { ExtractedField, LocalMaterial } from '@/types/extraction';
 import { EMPTY_USER_CASE_CONTEXT, type UserCaseContext } from '@/types/user-case';
+import {
+  createPaymentReviewState,
+  effectivePaymentField,
+  paymentReducer,
+} from '@/lib/payment-review';
+import type { PaymentAction, PaymentReviewState } from '@/types/payment-review';
 
 export type TransactionMode = 'own' | 'demo';
 
@@ -13,6 +19,7 @@ export type TransactionState = {
   userContext: UserCaseContext;
   material: LocalMaterial | null;
   evidenceVersion: number;
+  paymentReview: PaymentReviewState;
 };
 
 export function createTransaction(mode: TransactionMode, id: number): TransactionState {
@@ -23,11 +30,13 @@ export function createTransaction(mode: TransactionMode, id: number): Transactio
     userContext: { ...EMPTY_USER_CASE_CONTEXT },
     material: null,
     evidenceVersion: 0,
+    paymentReview: createPaymentReviewState(),
   };
 }
 
 export function hasTransactionContent(state: TransactionState): boolean {
   return state.material !== null ||
+    state.paymentReview.materials.length > 0 ||
     state.fields.some((field) =>
       field.value !== null || field.confirmed || field.source === 'user',
     ) ||
@@ -42,7 +51,27 @@ export function updateTransactionFields(
   if (state.mode === 'own' && fields.some((field) =>
     field.source === 'fixture' || field.source === 'mock',
   )) return state;
-  return { ...state, fields };
+  return {
+    ...state,
+    fields: state.paymentReview.target === null ? fields : fields.map((field) =>
+      field.key === 'amount' ? state.fields.find((entry) => entry.key === 'amount')! : field),
+  };
+}
+
+/** 所有结果、预览与摘要只读取这一份金额投影，不保留第二条独立事实。 */
+export function transactionFields(state: TransactionState): ExtractedField[] {
+  if (state.paymentReview.target === null) return state.fields;
+  const amount = effectivePaymentField(state.paymentReview);
+  return state.fields.map((field) => field.key === 'amount' ? amount : field);
+}
+
+export function updateTransactionPayment(
+  state: TransactionState,
+  action: PaymentAction,
+): TransactionState {
+  if (state.mode === 'demo') return state;
+  const paymentReview = paymentReducer(state.paymentReview, action);
+  return paymentReview === state.paymentReview ? state : { ...state, paymentReview };
 }
 
 /** 只使依赖旧材料的字段失效，独立陈述与记忆录入继续保留。 */

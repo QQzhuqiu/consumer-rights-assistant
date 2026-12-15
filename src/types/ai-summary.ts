@@ -4,18 +4,18 @@
  * ============================================================================
  * 这是项目里**第一条真实 AI 能力**，因此类型层面就要把边界写死
  * ============================================================================
- *   · 输入只允许来自页面上**已经存在**的两类内容：已确认凭证字段、用户填写的陈述；
+ *   · 输入只允许来自页面上已经存在的已确认字段和用户勾选的陈述；
  *   · 输出只允许是「整理摘要 / 已知信息 / 未知信息 / 补充提示」四类文本；
  *   · **没有**任何字段用于承载「是否违法」「责任归属」「能否退款」「成功率」；
  *   · 模型结果**不得**写回 `fields` 或 `userContext`，这一点由类型之外的组件约束保证。
  *
- * 本文件只包含类型与纯常量，不含任何运行时副作用：
+ * 本文件只包含类型、纯常量及来源分类，不含任何运行时副作用：
  *   · 不发网络请求；
  *   · 不读取环境变量或密钥；
  *   · 不读写任何存储。
  */
 
-import type { ExtractionFieldKey } from '@/types/extraction';
+import type { ExtractedField, ExtractionFieldKey } from '@/types/extraction';
 import type { FactTimelineSource } from '@/lib/fact-timeline';
 import type { MaterialChecklistStatus } from '@/lib/material-checklist';
 import type { UserCaseContext } from '@/types/user-case';
@@ -83,11 +83,54 @@ export const AI_SUMMARY_USER_CONTEXT_LABELS: Record<
  * 输入结构
  * ========================================================================== */
 
-/** 一条已确认的凭证字段。 */
+/** 仅传无标识的来源类别，文件名、材料编号和原文位置始终留在本机。 */
+export const AI_SUMMARY_FIELD_SOURCE_KINDS = [
+  'memory',
+  'material-manual',
+  'synthetic',
+  'rule-text',
+  'model',
+  'unknown',
+] as const;
+
+export type AISummaryFieldSourceKind =
+  (typeof AI_SUMMARY_FIELD_SOURCE_KINDS)[number];
+
+export const AI_SUMMARY_FIELD_SOURCE_LABELS: Record<
+  AISummaryFieldSourceKind,
+  string
+> = {
+  memory: '凭记忆填写',
+  'material-manual': '对照材料手填',
+  synthetic: '合成示例',
+  'rule-text': '规则提取文本',
+  model: '模型提取',
+  unknown: '来源未定',
+};
+
+/** 依据与录入方式共同决定类别，用户确认不把记忆升级成凭证。 */
+export function fieldSourceKind(
+  field: Pick<ExtractedField, 'source' | 'basis'>,
+): AISummaryFieldSourceKind {
+  // 使用字符串比较，为后续本地规则字段保留类别，不读取任何材料标识。
+  const source: string = field.source;
+  if (source === 'fixture' || source === 'mock') return 'synthetic';
+  if (source === 'rule') return 'rule-text';
+  if (source === 'model') return 'model';
+  if (source === 'user') {
+    return field.basis === undefined || field.basis.kind === 'memory'
+      ? 'memory'
+      : 'material-manual';
+  }
+  return 'unknown';
+}
+
+/** 一条已确认字段；类别只说明出处，不代表独立验证。 */
 export type AISummaryConfirmedField = {
   key: string;
   label: string;
   value: string;
+  sourceKind: AISummaryFieldSourceKind;
 };
 
 /**
@@ -105,6 +148,8 @@ export type AISummaryTimelineItem = {
   label: string;
   value: string;
   source: FactTimelineSource;
+  /** 用户陈述仍由 source=user 表达，类别为 unknown，不冒称凭证。 */
+  sourceKind: AISummaryFieldSourceKind;
   status: string;
 };
 
@@ -160,7 +205,7 @@ export type AISummarySource = 'ai' | 'local';
 export type AISummaryResult = {
   /** 事实整理摘要正文。 */
   summary: string;
-  /** 已知信息。每条必须以「凭证字段：」或「用户填写：」开头以标明来源。 */
+  /** 已知信息。每条用具体字段来源类别或「用户填写：」标明来源。 */
   knownInfo: string[];
   /** 未知信息。只列缺失或未确认的内容。 */
   unknownInfo: string[];
@@ -220,7 +265,7 @@ export const AI_SUMMARY_SOURCE_LABELS: Record<AISummarySource, string> = {
   local: '本地整理结果',
 };
 
-/** 已知信息必须带来源前缀，这两个常量供本地整理与校验共用。 */
+/** 兼容旧记录的前缀；新字段结果使用具体来源类别。 */
 export const AI_SUMMARY_EVIDENCE_PREFIX = '凭证字段：';
 export const AI_SUMMARY_USER_PREFIX = '用户填写：';
 

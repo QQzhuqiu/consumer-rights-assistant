@@ -5,11 +5,13 @@ import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url));
-const artifacts = join(projectRoot, 'tests', 'artifacts');
+const artifacts = process.env.PZ_BROWSER_ARTIFACT_DIR
+  ? resolve(process.env.PZ_BROWSER_ARTIFACT_DIR)
+  : join(projectRoot, 'tests', 'artifacts');
 const targetedOnly = process.argv.includes('--targeted');
 const baseURL = process.env.PZ_BROWSER_BASE_URL ?? 'http://127.0.0.1:3100';
 const localHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -168,6 +170,12 @@ async function editAmount(page, value, basis) {
   await page.getByTestId('field-save-amount').click();
 }
 
+async function waitEvidence(page, name) {
+  await page.locator(`[data-step-panel="evidence"] img[alt="本地预览：${name}"]`).waitFor();
+  await page.waitForFunction((name) => [...document.images].some((image) =>
+    image.alt === `本地预览：${name}` && image.naturalWidth > 0), name);
+}
+
 async function summaryDialog(page) {
   await page.getByTestId('summary-open-remote').click();
   const dialog = page.getByRole('dialog', { name: '确认将要发送的内容', exact: true });
@@ -271,6 +279,7 @@ try {
     const page = await pageStart();
     await page.getByRole('button', { name: '凭证：选择并预览凭证文件', exact: true }).click();
     await page.getByTestId('evidence-file-input').setInputFiles(image899);
+    await waitEvidence(page, image899.name);
     await step(page, '字段核对');
     await editAmount(page, '899', 'material');
     const basis = await page.getByTestId('field-basis-amount').innerText();
@@ -317,6 +326,7 @@ try {
     assert.equal(await page.getByTestId('field-unconfirm-amount').count(), 1);
     await step(page, '凭证');
     await fileInput.setInputFiles(image869);
+    await waitEvidence(page, image869.name);
     await step(page, '字段核对');
     assert.match(await page.getByTestId('field-basis-amount').innerText(), /已替换/);
     assert.match(await page.getByTestId('field-basis-amount').innerText(), /899/);
@@ -377,6 +387,7 @@ try {
         if (action === 'changed-material') {
           await step(page, '凭证');
           await page.getByTestId('evidence-file-input').setInputFiles(image899);
+          await waitEvidence(page, image899.name);
           await step(page, '字段核对');
         }
         await editAmount(page, '899', action === 'changed-material' ? 'material' : 'memory');
@@ -399,6 +410,7 @@ try {
         } else if (action === 'changed-material') {
           await step(page, '凭证');
           await page.getByTestId('evidence-file-input').setInputFiles(image869);
+          await waitEvidence(page, image869.name);
         } else {
           await freshTransaction(page);
         }
@@ -485,6 +497,7 @@ try {
     page = await pageStart();
     await page.getByRole('button', { name: '凭证：选择并预览凭证文件', exact: true }).click();
     await page.getByTestId('evidence-file-input').setInputFiles(image869);
+    await waitEvidence(page, image869.name);
     await step(page, '字段核对');
     await editAmount(page, '869', 'material');
     await page.getByTestId('field-confirm-amount').click();

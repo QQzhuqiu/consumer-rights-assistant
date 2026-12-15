@@ -168,6 +168,8 @@ type ExtractionReviewProps = {
   onFieldsChange: React.Dispatch<React.SetStateAction<ExtractedField[]>>;
   mode: 'own' | 'demo';
   material: LocalMaterial | null;
+  /** 多凭证核对已指定当前订单时，金额由唯一实付结论派生。 */
+  amountManaged?: boolean;
 };
 
 export default function ExtractionReview({
@@ -175,6 +177,7 @@ export default function ExtractionReview({
   onFieldsChange,
   mode,
   material,
+  amountManaged = false,
 }: ExtractionReviewProps) {
   const meta = getFixtureMeta();
 
@@ -308,13 +311,14 @@ export default function ExtractionReview({
    */
   const handleConfirm = useCallback(
     (field: ExtractedField) => {
+      if (amountManaged && field.key === 'amount') return;
       if (!canConfirmField(field)) return;
       updateField(field.key, field.source === 'unconfirmed' && field.value === null
         ? { confirmed: true, source: 'user', basis: { kind: 'memory' } }
         : { confirmed: true });
       requestFocus({ kind: 'confirm', key: field.key });
     },
-    [requestFocus, updateField],
+    [amountManaged, requestFocus, updateField],
   );
 
   /** 撤销确认。焦点回到该字段当前的确认按钮。 */
@@ -329,12 +333,13 @@ export default function ExtractionReview({
   /** 进入编辑态，草稿初始为当前值（null 视为空串），焦点进入输入框。 */
   const handleStartEdit = useCallback(
     (field: ExtractedField) => {
+      if (editingKey !== null) return;
       setEditingKey(field.key);
       setDraftValue(field.value ?? '');
       setDraftBasis(undefined);
       requestFocus({ kind: 'input' });
     },
-    [requestFocus],
+    [editingKey, requestFocus],
   );
 
   /** 取消编辑：丢弃草稿，不改动 source / confirmed / value；焦点回到“修改此字段”。 */
@@ -427,6 +432,7 @@ export default function ExtractionReview({
   /** 标记未知：置为空值与未知置信度，仍需用户另行确认；焦点到该字段的确认按钮。 */
   const handleMarkUnknown = useCallback(
     (field: ExtractedField) => {
+      if (editingKey !== null) return;
       updateField(field.key, {
         value: null,
         confidence: 'unknown',
@@ -439,7 +445,7 @@ export default function ExtractionReview({
       setDraftValue('');
       requestFocus({ kind: 'confirm', key: field.key });
     },
-    [requestFocus, updateField],
+    [editingKey, requestFocus, updateField],
   );
 
   /**
@@ -458,7 +464,7 @@ export default function ExtractionReview({
    */
   const handleRestoreSample = useCallback(
     (field: ExtractedField) => {
-      if (mode !== 'demo') return;
+      if (mode !== 'demo' || editingKey !== null) return;
       const original = getFixtureField(field.key);
       if (original === undefined) return;
 
@@ -471,7 +477,7 @@ export default function ExtractionReview({
       setDraftValue('');
       requestFocus({ kind: 'confirm', key: field.key });
     },
-    [mode, requestFocus, onFieldsChange],
+    [editingKey, mode, requestFocus, onFieldsChange],
   );
 
   /**
@@ -479,7 +485,9 @@ export default function ExtractionReview({
    * 按钮随后变为 disabled，因此焦点移到确认进度，不停留在不可用的按钮上。
    */
   const handleConfirmAll = useCallback(() => {
+    if (editingKey !== null) return;
     onFieldsChange((previous) => previous.map((field) => {
+      if (amountManaged && field.key === 'amount') return field;
       if (!canConfirmField(field)) return field;
       return {
         ...field,
@@ -492,22 +500,23 @@ export default function ExtractionReview({
     setEditingKey(null);
     setDraftValue('');
     requestFocus({ kind: 'progress' });
-  }, [requestFocus, onFieldsChange]);
+  }, [amountManaged, editingKey, requestFocus, onFieldsChange]);
 
   /**
    * 重置为样例：取全新副本，全部回到 source 'fixture'、confirmed false 与原始值。
    * 重置按钮本身不会被移除，焦点自然保留在它上面，因此不额外请求焦点。
    */
   const handleReset = useCallback(() => {
-    if (mode !== 'demo') return;
+    if (mode !== 'demo' || editingKey !== null) return;
     onFieldsChange(createInitialFields());
     setEditingKey(null);
     setDraftValue('');
-  }, [mode, onFieldsChange]);
+  }, [editingKey, mode, onFieldsChange]);
 
   const confirmedCount = fields.filter((field) => field.confirmed).length;
   const allConfirmed = confirmedCount === fields.length;
-  const hasConfirmable = fields.some((field) => !field.confirmed && canConfirmField(field));
+  const hasConfirmable = fields.some((field) =>
+    !(amountManaged && field.key === 'amount') && !field.confirmed && canConfirmField(field));
 
   return (
     <section
@@ -526,6 +535,12 @@ export default function ExtractionReview({
         键盘操作：Tab / Shift+Tab 前后移动；Enter 执行按钮；编辑时 Enter 保存、Escape
         取消。
       </p>
+      {editingKey !== null && (
+        <p id="field-editing-notice" role="status" data-testid="field-editing-notice" className="mt-3 text-sm leading-relaxed text-amber-800">
+          正在编辑「{fields.find((field) => field.key === editingKey)?.label}」。
+          请先保存或取消，再编辑其他字段或全部确认；保存后仍需明确确认。
+        </p>
+      )}
 
       {/* ---------- 固定样例免责声明：必须醒目、不得省略 ---------- */}
       {mode === 'demo' ? <div
@@ -579,6 +594,28 @@ export default function ExtractionReview({
       {/* ---------- 字段列表（响应式：窄屏单列，md 起双列） ---------- */}
       <ul className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
         {fields.map((field) => {
+          if (amountManaged && field.key === 'amount') {
+            return (
+              <li key={field.key} data-testid="field-amount" className="min-w-0 rounded-md border border-ocean-border bg-ocean-soft p-3 sm:p-4">
+                <p className="text-sm font-semibold text-ocean-deep">金额 · 多凭证实付核对</p>
+                <p className="mt-2 text-sm text-slate-800">
+                  {field.value === null ? '尚无选定实付金额' : `${field.value}（${field.confirmed ? '已确认' : '待核对草稿'}）`}
+                </p>
+                <p className="mt-2 text-xs leading-relaxed text-slate-700">
+                  该金额只读取上方的当前实付结论。请在多凭证核对中选择并确认；
+                  单字段操作和全部确认均不能绕过归属、冲突或实付确认。
+                </p>
+                {editingKey === 'amount' ? (
+                  <div className="mt-3 border-t border-ocean-border pt-2 text-xs text-slate-700">
+                    <p>先前单金额编辑草稿仍保留：{draftValue || '空白'}。它不参与当前事实。</p>
+                    <button type="button" onClick={() => handleCancelEdit('amount')} className="field-action-button mt-2 rounded border bg-white px-3 py-2">
+                      取消先前金额编辑
+                    </button>
+                  </div>
+                ) : null}
+              </li>
+            );
+          }
           const isEditing = editingKey === field.key;
           const isUnknownValue = field.value === null;
           const showRestore = mode === 'demo' && canRestoreSample(field);
@@ -765,7 +802,9 @@ export default function ExtractionReview({
                     }}
                     onClick={() => handleStartEdit(field)}
                     data-testid={`field-edit-${field.key}`}
-                    className="field-action-button rounded-md border border-slate-300 bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-200"
+                    disabled={editingKey !== null}
+                    aria-describedby={editingKey !== null ? 'field-editing-notice' : undefined}
+                    className="field-action-button rounded-md border border-slate-300 bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {invalidBasis ? '重新核对依据' : '填写 / 修改此字段'}
                   </button>
@@ -774,6 +813,7 @@ export default function ExtractionReview({
                     <button
                       type="button"
                       onClick={() => handleMarkUnknown(field)}
+                      disabled={editingKey !== null}
                       className="field-action-button rounded-md border border-slate-300 bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-200"
                     >
                       标记为未知
@@ -784,6 +824,7 @@ export default function ExtractionReview({
                     <button
                       type="button"
                       onClick={() => handleRestoreSample(field)}
+                      disabled={editingKey !== null}
                       className="field-action-button rounded-md border border-slate-300 bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-200"
                     >
                       恢复样例状态
@@ -802,7 +843,8 @@ export default function ExtractionReview({
           type="button"
           onClick={handleConfirmAll}
           data-testid="fields-confirm-all"
-          disabled={allConfirmed || !hasConfirmable}
+          disabled={editingKey !== null || allConfirmed || !hasConfirmable}
+          aria-describedby={editingKey !== null ? 'field-editing-notice' : undefined}
           className="field-action-button rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-900 disabled:bg-slate-400 disabled:hover:bg-slate-400"
         >
           全部确认
@@ -810,6 +852,7 @@ export default function ExtractionReview({
         {mode === 'demo' && <button
           type="button"
           onClick={handleReset}
+          disabled={editingKey !== null}
           className="field-action-button rounded-md border border-slate-300 bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-200"
         >
           重置为样例

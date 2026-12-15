@@ -22,7 +22,7 @@
 
 import { FIELD_LABELS } from '@/types/extraction';
 import {
-  AI_SUMMARY_EVIDENCE_PREFIX,
+  AI_SUMMARY_FIELD_SOURCE_LABELS,
   AI_SUMMARY_LIMITS,
   AI_SUMMARY_SENDABLE_FIELD_KEYS,
   AI_SUMMARY_USER_CONTEXT_KEYS,
@@ -93,7 +93,7 @@ export function buildLocalSummary(
 
   for (const field of confirmed) {
     knownInfo.push(
-      `${AI_SUMMARY_EVIDENCE_PREFIX}${field.label} — ${clip(
+      `${AI_SUMMARY_FIELD_SOURCE_LABELS[field.sourceKind]}：${field.label} — ${clip(
         field.value,
         AI_SUMMARY_LIMITS.listItemLength,
       )}`,
@@ -170,7 +170,7 @@ export function buildLocalSummary(
   const summary =
     confirmed.length === 0 && knownInfo.length === 0
       ? '目前还没有可整理的内容。你可以先在凭证核对区确认字段，或填写用户陈述。'
-      : `本地整理：已确认凭证字段 ${confirmed.length} 项，用户填写 ${Math.max(
+      : `本地整理：已确认字段 ${confirmed.length} 项（来源逐项标注），用户填写 ${Math.max(
           knownInfo.length - confirmed.length,
           0,
         )} 栏。以下内容只按当前输入罗列，不构成任何判断或结论。`;

@@ -33,7 +33,8 @@ export function invalidateMaterialFields(
 }
 
 export function canConfirmField(field: Pick<ExtractedField, 'basis'>): boolean {
-  return field.basis?.kind !== 'material' || field.basis.status === 'current';
+  return (field.basis?.kind !== 'material' && field.basis?.kind !== 'text') ||
+    field.basis.status === 'current';
 }
 
 /** undefined 表示没有重选依据。原样保存返回同一个对象，不产生无效变更。 */
@@ -64,6 +65,12 @@ export function formatFieldBasis(
   if (field.source === 'fixture') return '固定示例（合成数据）';
   if (field.source === 'mock') return '演示测试数据';
   if (field.source === 'model') return '模型提取，尚需人工核对';
+  if (field.basis?.kind === 'text') {
+    const basis = field.basis;
+    const method = basis.method === 'rule' ? '本地规则提取' : '你对照文本手动核对';
+    return `${method} · 文本材料版本 ${basis.materialVersion}` +
+      (basis.status === 'current' ? ' · 用户选择的当前依据' : ' · 原依据已撤回或变更，需重新核对');
+  }
   if (field.source === 'unconfirmed') return '尚未填写依据';
   if (!field.basis || field.basis.kind === 'memory') {
     return '你手动填写 · 凭记忆填写';

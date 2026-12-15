@@ -27,12 +27,15 @@
 import { FIELD_LABELS } from '@/types/extraction';
 import {
   AI_SUMMARY_LIMITS,
+  AI_SUMMARY_FIELD_SOURCE_KINDS,
+  AI_SUMMARY_FIELD_SOURCE_LABELS,
   AI_SUMMARY_SENDABLE_FIELD_KEYS,
   AI_SUMMARY_USER_CONTEXT_KEYS,
   AI_SUMMARY_USER_CONTEXT_LABELS,
 } from '@/types/ai-summary';
 import type {
   AISummaryConfirmedField,
+  AISummaryFieldSourceKind,
   AISummaryInput,
   AISummaryMaterialItem,
   AISummaryTimelineItem,
@@ -56,7 +59,7 @@ export const SYSTEM_PROMPT = `你是「凭证明白」的事实整理助手。�
 
 严格边界（任何情况下都必须遵守）：
 1. 只整理输入中已经存在的信息，不得补充、推测、联想或虚构任何事实。
-2. 必须区分两类来源：「凭证字段」与「用户填写」，不得混为一谈，也不得把用户填写的内容说成已确认的凭证信息。
+2. 必须逐项保留来源类别：「凭记忆填写」「对照材料手填」「合成示例」「规则提取文本」「模型提取」「来源未定」，另区分自由陈述的「用户填写」。确认只是用户核对，不是独立验证；不得把记忆写成凭证，不得把规则提取写成模型识别，不得把合成示例写成真实交易。
 3. 不得判断商家是否违法、是否违反约定、是否存在过错或欺诈。
 4. 不得认定责任归属，不得说「责任在谁」。
 5. 不得判断用户是否有权退款、换货、维修或获得赔偿。
@@ -73,7 +76,8 @@ export const SYSTEM_PROMPT = `你是「凭证明白」的事实整理助手。�
 {
   "summary": "一段忠实概括，只覆盖输入中已有的信息，不超过 300 字",
   "knownInfo": [
-    "凭证字段：商家名称 — 合成测试商城",
+    "合成示例：商家名称 — 合成测试商城",
+    "凭记忆填写：金额 — 899",
     "用户填写：事情经过 — 用户原文的忠实摘要"
   ],
   "unknownInfo": [
@@ -86,7 +90,7 @@ export const SYSTEM_PROMPT = `你是「凭证明白」的事实整理助手。�
 
 各字段要求：
 - summary：字符串。只概括输入里已有的信息，不添加任何新事实。
-- knownInfo：字符串数组。每条**必须**以「凭证字段：」或「用户填写：」开头，以便区分来源。
+- knownInfo：字符串数组。每条必须以对应字段的具体来源类别加「：」或「用户填写：」开头。沿用输入类别，不能因用户确认而升级依据。
 - unknownInfo：字符串数组。只列出输入中缺失、未确认或未选择发送的内容，不要推测它们的值。
 - suggestions：字符串数组。只能是「补充哪类事实信息会更完整」这类提示，绝对不能是法律建议、维权建议或结果预测。
 - 如果输入内容很少，就如实输出很少的内容；不要为了凑长度而扩写。`;
@@ -121,13 +125,15 @@ export function buildUserPrompt(input: AISummaryInput): string {
   lines.push('以下是从页面收集到的既有信息，请不要补充任何输入之外的内容。');
   lines.push('');
 
-  // ---- 已确认凭证字段 ----
-  lines.push('【已确认凭证字段】');
+  // ---- 已确认字段；确认不改变依据类别 ----
+  lines.push('【已确认字段（逐项保留来源类别）】');
   if (input.confirmedFields.length === 0) {
     lines.push('- （无）');
   } else {
     for (const field of input.confirmedFields) {
-      lines.push(`- ${field.label}：${field.value}`);
+      lines.push(
+        `- ${field.label}：${field.value}（来源：${AI_SUMMARY_FIELD_SOURCE_LABELS[field.sourceKind]}）`,
+      );
     }
   }
   lines.push('');
@@ -175,7 +181,9 @@ export function buildUserPrompt(input: AISummaryInput): string {
     lines.push('- （无）');
   } else {
     for (const item of input.timeline) {
-      const sourceText = item.source === 'evidence' ? '凭证字段' : '用户填写';
+      const sourceText = item.source === 'user'
+        ? '用户填写'
+        : AI_SUMMARY_FIELD_SOURCE_LABELS[item.sourceKind];
       lines.push(`- ${item.label}：${item.value}（来源：${sourceText}，状态：${item.status}）`);
     }
     lines.push(
@@ -224,10 +232,12 @@ const ALLOWED_TOP_LEVEL_KEYS = new Set([
 ]);
 
 /** 凭证字段条目允许出现的键。 */
-const ALLOWED_FIELD_KEYS = new Set(['key', 'label', 'value']);
+const ALLOWED_FIELD_KEYS = new Set(['key', 'label', 'value', 'sourceKind']);
 
 /** 时间线条目允许出现的键。 */
-const ALLOWED_TIMELINE_KEYS = new Set(['label', 'value', 'source', 'status']);
+const ALLOWED_TIMELINE_KEYS = new Set([
+  'label', 'value', 'source', 'sourceKind', 'status',
+]);
 
 /** 材料条目允许出现的键。 */
 const ALLOWED_MATERIAL_KEYS = new Set(['label', 'note', 'status']);
@@ -237,6 +247,11 @@ const SENDABLE_FIELD_KEYS = new Set<string>(AI_SUMMARY_SENDABLE_FIELD_KEYS);
 
 /** 可发送用户陈述键的集合。 */
 const USER_CONTEXT_KEY_SET = new Set<string>(AI_SUMMARY_USER_CONTEXT_KEYS);
+const SOURCE_KIND_SET = new Set<string>(AI_SUMMARY_FIELD_SOURCE_KINDS);
+
+function isSourceKind(value: unknown): value is AISummaryFieldSourceKind {
+  return typeof value === 'string' && SOURCE_KIND_SET.has(value);
+}
 
 /** 窄范围判定：非 null、非数组的对象。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -307,6 +322,7 @@ export function validateAISummaryInput(
     const key = rawField.key;
     const label = rawField.label;
     const fieldValue = rawField.value;
+    const sourceKind = rawField.sourceKind;
 
     if (typeof key !== 'string' || !SENDABLE_FIELD_KEYS.has(key)) {
       // orderId 等不在白名单的键会走到这里，明确拒绝而不是静默丢弃
@@ -324,12 +340,16 @@ export function validateAISummaryInput(
     if (typeof fieldValue !== 'string' || fieldValue.trim() === '') {
       return failInput('INVALID_FIELD', '凭证字段的值必须是非空字符串。');
     }
+    if (!isSourceKind(sourceKind)) {
+      return failInput('INVALID_SOURCE_KIND', '已确认字段必须包含允许的来源类别。');
+    }
 
     seenFieldKeys.add(key);
     confirmedFields.push({
       key,
       label: label.trim().slice(0, 40),
       value: fieldValue.trim().slice(0, AI_SUMMARY_LIMITS.confirmedFieldValue),
+      sourceKind,
     });
   }
 
@@ -395,12 +415,15 @@ export function validateAISummaryInput(
       if (!hasOnlyAllowedKeys(rawItem, ALLOWED_TIMELINE_KEYS)) {
         return failInput('INVALID_TIMELINE', '时间线条目包含未定义的字段。');
       }
-      const { label, value: itemValue, source, status } = rawItem;
+      const { label, value: itemValue, source, sourceKind, status } = rawItem;
       if (typeof label !== 'string' || typeof itemValue !== 'string') {
         return failInput('INVALID_TIMELINE', '时间线条目缺少文本。');
       }
       if (source !== 'evidence' && source !== 'user') {
         return failInput('INVALID_TIMELINE', '时间线条目来源必须是 evidence 或 user。');
+      }
+      if (!isSourceKind(sourceKind) || (source === 'user' && sourceKind !== 'unknown')) {
+        return failInput('INVALID_SOURCE_KIND', '时间线必须包含与其来源一致的允许类别。');
       }
       if (typeof status !== 'string') {
         return failInput('INVALID_TIMELINE', '时间线条目缺少状态。');
@@ -409,6 +432,7 @@ export function validateAISummaryInput(
         label: label.trim().slice(0, AI_SUMMARY_LIMITS.timelineText),
         value: itemValue.trim().slice(0, AI_SUMMARY_LIMITS.timelineText),
         source,
+        sourceKind,
         status: status.trim().slice(0, 40),
       });
     }

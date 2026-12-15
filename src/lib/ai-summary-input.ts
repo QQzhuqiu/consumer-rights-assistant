@@ -4,6 +4,7 @@ import { buildMaterialChecklist } from '@/lib/material-checklist';
 import {
   AI_SUMMARY_SENDABLE_FIELD_KEYS,
   AI_SUMMARY_USER_CONTEXT_KEYS,
+  fieldSourceKind,
   type AISummaryInput,
   type AISummaryUserContextKey,
 } from '@/types/ai-summary';
@@ -32,7 +33,9 @@ export function buildAISummaryInput(
     const field = usableFields.find((entry) => entry.key === key);
     if (!field?.confirmed || typeof field.value !== 'string') return [];
     const value = field.value.trim();
-    return value === '' ? [] : [{ key, label: field.label, value }];
+    return value === ''
+      ? []
+      : [{ key, label: field.label, value, sourceKind: fieldSourceKind(field) }];
   });
   const sentContext: AISummaryInput['userContext'] = {};
   const skipped: AISummaryUserContextKey[] = [];
@@ -60,6 +63,7 @@ export function buildAISummaryInput(
       label: item.label,
       value: item.value,
       source: item.source,
+      sourceKind: item.sourceKind,
       status: FACT_TIMELINE_STATUS_LABELS[item.status],
     }));
   const materials =

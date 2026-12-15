@@ -13,10 +13,14 @@ import {
   createTransaction,
   hasTransactionContent,
   updateTransactionFields,
+  updateTransactionPayment,
+  transactionFields,
   type TransactionMode,
 } from '@/lib/transaction-state';
 import type { ExtractedField } from '@/types/extraction';
 import type { UserCaseContext } from '@/types/user-case';
+import type { CandidateRef, PaymentAction } from '@/types/payment-review';
+import { projectionRevisionKey } from '@/lib/payment-review';
 
 import AISummarySection from './ai-summary-result';
 import EvidencePreview from './evidence-preview';
@@ -26,6 +30,9 @@ import FlowHome from './flow-home';
 import MaterialChecklist from './material-checklist';
 import MockExtractionPreview from './mock-extraction-preview';
 import OfflineAnalysisPreparation from './offline-analysis-preparation';
+import TextMaterials from './text-materials';
+import PaymentReview from './payment-review';
+import PaymentReviewResult from './payment-review-result';
 import TransactionActions from './transaction-actions';
 import TransactionReplaceDialog from './transaction-replace-dialog';
 import UserCaseContextSection from './user-case-context';
@@ -158,7 +165,9 @@ export default function HomePage() {
   const [transaction, setTransaction] = useState(() => createTransaction('own', 1));
   const localWorkRef = useRef(false);
   const [pendingMode, setPendingMode] = useState<TransactionMode | null>(null);
-  const { fields, userContext, material, mode } = transaction;
+  const { userContext, material, mode, paymentReview } = transaction;
+  const fields = transactionFields(transaction);
+  const [locateTarget, setLocateTarget] = useState<CandidateRef | null>(null);
   const hasWork = hasTransactionContent(transaction) || localWorkRef.current;
   // 组件内部草稿只需在离开/替换时检查。捕获阶段仅写 ref，不抢在受控
   // 输入的 onChange 前重渲染；回到首页时 view 更新会读取最新标记。
@@ -178,6 +187,9 @@ export default function HomePage() {
   const onMaterialChange = useCallback((nextMaterial: typeof material) => {
     setTransaction((previous) => changeTransactionMaterial(previous, nextMaterial));
   }, []);
+  const onPaymentAction = useCallback((action: PaymentAction) => {
+    setTransaction((previous) => updateTransactionPayment(previous, action));
+  }, []);
 
   /**
    * 当前步骤：纯 UI 状态，不进入 URL、不写存储。
@@ -188,6 +200,7 @@ export default function HomePage() {
   const replaceTransaction = (nextMode: TransactionMode) => {
     setTransaction((previous) => createTransaction(nextMode, previous.id + 1));
     localWorkRef.current = false;
+    setLocateTarget(null);
     setPendingMode(null);
     setWipeActive(false);
     setStep(nextMode === 'demo' ? 'fields' : 'evidence');
@@ -198,6 +211,10 @@ export default function HomePage() {
     else replaceTransaction(nextMode);
   };
   const cancelReplacement = useCallback(() => setPendingMode(null), []);
+  const locateCandidate = (ref: CandidateRef) => {
+    setLocateTarget({ ...ref });
+    setStep('evidence');
+  };
 
   const activeIndex = STEPS.findIndex((item) => item.key === step);
   const activeStep = STEPS[activeIndex] ?? STEPS[0];
@@ -606,16 +623,23 @@ export default function HomePage() {
 
         {/* 第 1 步：凭证 */}
         <div data-step-panel="evidence" hidden={step !== 'evidence'}>
+          {mode === 'own' ? (
+            <TextMaterials state={paymentReview} onAction={onPaymentAction} locateTarget={locateTarget} />
+          ) : null}
           <EvidencePreview onMaterialChange={onMaterialChange} demoMode={mode === 'demo'} />
         </div>
 
         {/* 第 2 步：字段核对（含本地 mock 演示） */}
         <div data-step-panel="fields" hidden={step !== 'fields'}>
+          {mode === 'own' ? (
+            <PaymentReview state={paymentReview} onAction={onPaymentAction} onLocate={locateCandidate} />
+          ) : null}
           <ExtractionReview
             fields={fields}
             onFieldsChange={setFields}
             mode={mode}
             material={material}
+            amountManaged={paymentReview.target !== null}
           />
 
           {/*
@@ -647,6 +671,11 @@ export default function HomePage() {
 
         {/* 第 4 步：整理结果（全部为只读整理，除 AI 摘要需显式确认外不发送任何数据） */}
         <div data-step-panel="result" hidden={step !== 'result'}>
+          <PaymentReviewResult
+            state={paymentReview}
+            onReview={() => setStep('fields')}
+            onLocate={locateCandidate}
+          />
           {/*
             ---------- 阶段 5：离线分析准备（本地整理） ----------
             只读消费者，不持有 state、不写回任何东西：
@@ -688,7 +717,7 @@ export default function HomePage() {
           <AISummarySection
             fields={fields}
             userContext={userContext}
-            evidenceVersion={`${transaction.id}:${transaction.evidenceVersion}`}
+            evidenceVersion={`${transaction.id}:${transaction.evidenceVersion}:${projectionRevisionKey(paymentReview)}`}
             onActivity={markLocalWork}
           />
         </div>

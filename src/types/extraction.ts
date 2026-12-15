@@ -23,7 +23,7 @@
 export type FieldConfidence = 'high' | 'medium' | 'low' | 'unknown';
 
 /** 字段数据来源。 */
-export type FieldSource = 'fixture' | 'mock' | 'model' | 'user' | 'unconfirmed';
+export type FieldSource = 'fixture' | 'mock' | 'model' | 'rule' | 'user' | 'unconfirmed';
 
 /** 第一版支持的 5 个字段。不扩展其他字段。 */
 export type ExtractionFieldKey =
@@ -42,6 +42,15 @@ export type LocalMaterial = { id: string; name: string };
 /** 录入方式由 source 表达，basis 单独记录手填内容的依据。 */
 export type FieldBasis =
   | { kind: 'memory' }
+  | {
+      kind: 'text';
+      materialId: string;
+      materialVersion: number;
+      candidateId: string;
+      range?: { start: number; end: number };
+      status: 'current' | 'replaced' | 'removed' | 'withdrawn';
+      method: 'rule' | 'manual';
+    }
   | {
       kind: 'material';
       materialId: string;
@@ -95,6 +104,7 @@ export const SOURCE_LABELS: Record<FieldSource, string> = {
   fixture: '固定样例数据',
   mock: 'mock 测试数据（未调用模型）',
   model: '模型识别结果',
+  rule: '本地规则提取文本',
   user: '用户手动填写',
   unconfirmed: '来源未定',
 };
