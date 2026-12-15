@@ -68,6 +68,46 @@ test('299和299.00等价，按整数分处理且拒绝超过两位小数、负�
   assert.equal(formatCents(29900), '299.00');
 });
 
+test('订单简写提取实付并保留原文位置，不用店名或下单日期补全支付身份', () => {
+  for (const [text, amount] of [
+    ['云杉厨具｜订单号 YC0715-6640｜下单 2025-07-15｜实付 246.00 元（截图清晰）', '246.00'],
+    ['订单：山川数码｜订单号 SC0407-8812｜实付 620.00 元', '620.00'],
+    ['订单详情导出页（同订单号 SC0407-8812）：本单实付 530.00 元', '530.00'],
+  ] as const) {
+    const state = firstOrder(text);
+    const material = state.materials[0];
+    assert.deepEqual(Object.keys(material.identity), ['orderId']);
+    assert.equal(state.target, null);
+    assert.equal(material.candidates.length, 1);
+    const candidate = material.candidates[0];
+    assert.equal(candidate.meaning, 'paid-total');
+    assert.equal(formatCents(candidate.cents), amount);
+    assert.equal(text.slice(candidate.range!.start, candidate.range!.end), amount);
+  }
+});
+
+test('支付记录中的简写平台余额为渠道分项，普通账户余额、泛称支付和分项实付不作整单金额', () => {
+  const text = '支付记录：平台余额 270.00（2025-04-07）｜附言含 SC0407-8812';
+  const material = parseTextMaterial('balance', 1, '', text);
+  assert.deepEqual(material.candidates.map((entry) => [entry.meaning, entry.cents, entry.currency]), [
+    ['channel', 27000, null],
+  ]);
+  assert.deepEqual(material.identity, {});
+  for (const raw of ['平台余额 270.00 元', '支付 158.00', '分项实付 86.50 元']) {
+    assert.deepEqual(parseTextMaterial('other', 1, '', raw).candidates, []);
+  }
+});
+
+test('模糊、截断或错误分组的金额不取数字前缀，后续完整金额仍可定位', () => {
+  for (const fragment of ['2?6.00', '2？6.00', '2 ?6.00', '2*6.00', '1,29.00', '299.001', '5.30.1', '2O6', '2.']) {
+    assert.equal(parseCents(fragment), null);
+    const raw = `整单实付 ${fragment} 元｜实付 1,299.50 元`;
+    const { candidates } = parseTextMaterial('unclear', 1, '', raw);
+    assert.deepEqual(candidates.map((item) => item.cents), [129950], fragment);
+    assert.equal(candidates[0].range?.start, raw.indexOf('1,299.50'));
+  }
+});
+
 test('建立当前订单仅确认归属；缺标签、仅尾号、遮掩编号均不能建立订单', () => {
   const state = firstOrder();
   assert.equal(state.materials[0].assigned, true);

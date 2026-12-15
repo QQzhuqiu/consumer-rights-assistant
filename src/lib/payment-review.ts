@@ -26,10 +26,9 @@ export function createPaymentReviewState(): PaymentReviewState {
 
 /** 十进制文本按分精确解析，不经过浮点金额乘法。 */
 export function parseCents(value: string): number | null {
-  const normalized = value.replace(/,/g, '').trim();
-  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(normalized);
+  const match = /^(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d{1,2}))?$/.exec(value.trim());
   if (match === null) return null;
-  const cents = BigInt(match[1]) * 100n + BigInt((match[2] ?? '').padEnd(2, '0') || '0');
+  const cents = BigInt(match[1].replace(/,/g, '')) * 100n + BigInt((match[2] ?? '').padEnd(2, '0') || '0');
   return cents <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(cents) : null;
 }
 
@@ -67,21 +66,15 @@ function normalizeCurrency(value: string): string {
   return names[upper] ?? upper;
 }
 
+/** 无平台标签时仅接受带明确平台词尾的首栏，不能把普通店名当成交易平台。 */
+function firstColumnPlatform(text: string): IdentityValue | undefined {
+  return ruleValue(text, /^[ \t]*([^\s｜|:：，,;；]+(?:集市|商城|平台))[ \t]*[｜|]/);
+}
+
 function extractIdentity(text: string): PaymentIdentity {
   const identity: PaymentIdentity = {};
-  identity.platform = ruleValue(text, /(?:^|[\n\r｜|])\s*(?:交易平台|平台)(?:\s*[:：]\s*|\s+)([^\n\r｜|，,;；]+)/);
-  if (!identity.platform) {
-    const firstLine = text.split(/\r?\n/, 1)[0];
-    const separator = /[｜|]/.exec(firstLine);
-    if (separator && separator.index > 0) {
-      const token = firstLine.slice(0, separator.index).trim();
-      // 首行结构位置可提供平台候选；包含字段标签时不把它误判成平台。
-      if (token && !/订单|流水|时间|金额|实付|支付|退款|[:：]/.test(token)) {
-        const start = firstLine.indexOf(token);
-        identity.platform = { value: token, origin: 'rule', range: { start, end: start + token.length } };
-      }
-    }
-  }
+  identity.platform = ruleValue(text, /(?:^|[\n\r｜|])\s*(?:交易平台|平台)(?:\s*[:：]\s*|\s+)([^\n\r｜|，,;；]+)/)
+    ?? firstColumnPlatform(text);
   const order = ruleValue(text, /(?:订单号|订单编号)\s*[:：]?\s*([A-Za-z0-9*][A-Za-z0-9*_-]{3,})/, true);
   if (order && /\*/.test(order.value)) order.complete = false;
   const tail = ruleValue(text, /(?:订单(?:号)?尾号|尾号)\s*[:：]?\s*([A-Za-z0-9*_-]+)/, false);
@@ -111,15 +104,8 @@ function extractIdentityIssues(text: string, identity: PaymentIdentity): Identit
   const platforms = allRuleValues(
     text, /(?:^|[\n\r｜|])\s*(?:交易平台|平台)(?:\s*[:：]\s*|\s+)([^\n\r｜|，,;；]+)/g,
   );
-  const firstLine = text.split(/\r?\n/, 1)[0];
-  const separator = /[｜|]/.exec(firstLine);
-  if (separator && separator.index > 0) {
-    const token = firstLine.slice(0, separator.index).trim();
-    if (token && !/订单|流水|时间|金额|实付|支付|退款|[:：]/.test(token)) {
-      const start = firstLine.indexOf(token);
-      platforms.push({ value: token, origin: 'rule', range: { start, end: start + token.length } });
-    }
-  }
+  const firstPlatform = firstColumnPlatform(text);
+  if (firstPlatform) platforms.push(firstPlatform);
   // 只把明确币种栏/独立分段当作身份；自由说明中出现“美元”等不构成身份矛盾。
   const currencyValues = allRuleValues(text,
     /(?:^|[\n\r｜|；;])\s*(?:币种\s*[:：]?\s*)?(人民币|美元|港币|欧元|日元|CNY|RMB|USD|HKD|EUR|JPY)\s*(?=$|[\n\r｜|；;])/gi,
@@ -158,17 +144,20 @@ function sentenceRange(text: string, index: number, end: number): TextRange {
 function extractCandidates(text: string, identity: PaymentIdentity): PaymentCandidate[] {
   const candidates: PaymentCandidate[] = [];
   // 使用每一次 match 的 index，不用 indexOf(金额) 找第一个重复数字。
-  const pattern = /(整单实付总额|整单实付|订单实付(?:总额|金额)?|实付总额|实付金额|实际支付(?:金额)?|商品总额|商品金额|商品合计|店铺券抵扣|优惠券抵扣|优惠抵扣|优惠金额|(?:微信|支付宝|平台余额|余额|银行卡|信用卡|储蓄卡)支付|退款申请(?:金额)?|申请退款(?:金额)?|退款到账(?:金额)?|已退款(?:金额)?|到账退款(?:金额)?)\s*[:：]?\s*[¥￥$]?\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)(?![\d.])\s*(元|人民币|CNY|RMB|美元|USD|港币|HKD|欧元|EUR|日元|JPY)?/g;
+  // 完整读取数字串后由 parseCents 校验；不把 2?6、1,29 或多余小数点截成一个有效前缀。
+  const pattern = /(整单实付总额|整单实付|订单实付(?:总额|金额)?|实付总额|实付金额|(?<![\p{L}\p{N}])(?:本单)?实付|实际支付(?:金额)?|商品总额|商品金额|商品合计|店铺券抵扣|优惠券抵扣|优惠抵扣|优惠金额|(?:微信|支付宝|平台余额|余额|银行卡|信用卡|储蓄卡)支付|平台余额|退款申请(?:金额)?|申请退款(?:金额)?|退款到账(?:金额)?|已退款(?:金额)?|到账退款(?:金额)?)\s*[:：]?\s*[¥￥$]?\s*([\d,.]+)(?:[ \t]*(元|人民币|CNY|RMB|美元|USD|港币|HKD|欧元|EUR|日元|JPY))?(?=$|[\n\r｜|；;，。()（）]|[ \t]+(?![ \t\d.?,*？×…]))/gu;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(text)) !== null) {
     const cents = parseCents(match[2]);
     if (cents === null) continue;
     const label = match[1];
+    // 单独的账户余额不是支付金额，只有明确的支付记录才采纳这个简写。
+    if (label === '平台余额' && !/支付记录[：:]\s*$/.test(text.slice(0, match.index))) continue;
     const meaning = /退款申请|申请退款/.test(label) ? 'refund-request'
       : /退款到账|已退款|到账退款/.test(label) ? 'refund-received'
       : /商品/.test(label) ? 'goods-total'
       : /抵扣|优惠/.test(label) ? 'discount'
-      : /^(微信|支付宝|平台余额|余额|银行卡|信用卡|储蓄卡)支付$/.test(label) ? 'channel'
+      : label === '平台余额' || /^(微信|支付宝|平台余额|余额|银行卡|信用卡|储蓄卡)支付$/.test(label) ? 'channel'
       : 'paid-total';
     const amountOffset = match[0].indexOf(match[2], label.length);
     const start = match.index + amountOffset;
