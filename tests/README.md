@@ -1,25 +1,35 @@
-# tests —— 测试代码目录（当前为空）
+# 本地状态测试与浏览器验收
 
-当前状态：**空目录，仅保留 `.gitkeep`**，尚无任何测试文件，也没有测试框架配置。
+纯逻辑测试使用 Node.js 24 内置的 `node:test` 与 TypeScript 类型擦除，不新增测试框架。
+`scripts/run-tests.mjs` 为测试进程解析项目的 `@/` 别名。
 
-本文档记录的是**测试的规划与原则**，不代表任何测试已经编写或通过。
+```powershell
+npm test
+npm test -- tests/field-provenance.test.ts
+npm run typecheck
+git diff --check
+```
 
-## 规划中的测试分层
+测试涵盖交易隔离、材料依据与确认、摘要输入和过期请求；实际通过数量以命令输出为准。
+这些测试不读取配置、不启动服务、不调用外部模型。
 
-| 层级 | 测什么 | 候选工具 | 建议引入阶段 |
-| --- | --- | --- | --- |
-| 单元测试 | 字段归一化、日期与金额解析、证据完整性规则、「用户陈述 / 材料识别 / AI 推断」三类来源标记 | Vitest | 阶段 4（字段核对逻辑成型后） |
-| 检索测试 | 中文分词、短关键词、典型查询在 SQLite FTS5 下的命中率与排序质量 | Vitest + 固定查询集 | 阶段 6（法规检索实现后） |
-| 端到端 | 上传凭证 → 字段核对 → 时间线 → 分析材料 的完整闭环 | Playwright | 阶段 9（界面稳定后） |
-| 人工验收 | 结论是否符合「不编造法规」「标注不确定」等产品红线 | 人工 + 检查表 | 每阶段末 |
+浏览器验收单独执行，复用已安装的 Playwright 或 playwright-core 与 Chromium：
 
-引入原则：**按实际测试需求分阶段引入，只为已被证明需要测试的行为写测试**，
-不提前搭建空脚手架。
+```powershell
+npm run dev -- --hostname 127.0.0.1 --port 3100
+node tests/browser-acceptance.mjs
+node tests/browser-acceptance.mjs --targeted
+```
 
-## 测试证据的保存
+可用环境变量 `PZ_BROWSER_BASE_URL` 指定已启动的本机地址；
+`PZ_PLAYWRIGHT_MODULE` 指定 Playwright 模块文件或包目录，
+`PZ_CHROMIUM_EXECUTABLE` 指定浏览器可执行文件。
+脚本不安装依赖或自行启动服务。所有摘要请求都由脚本模拟，所有非本机网络请求被阻断。
+测试文件与图片均为合成数据，文件选择通过 Playwright 设置文件输入；
+这覆盖浏览器真实文件预览流程，但不代表人工操作过系统原生文件选择窗口。
 
-- 测试命令与真实输出属于 AI 协作证据的一部分，记录在
-  `prompts/<分类>/<记录ID>.md` 的「实际执行的检查」小节。
-- 测试报告截图（脱敏后）可放入 `evidence/screenshots/`，但注意该目录默认
-  忽略图片格式，需要提交时按 `evidence/README.md` 的规则显式白名单。
-- 不得在 README 或其他文档中写入未实际运行过的测试结果。
+截图与机器可读结果保存到 `tests/artifacts/`，供实施报告引用。
+默认执行任务单五项主要验收，结果为 `browser-acceptance.json`；
+`--targeted` 单独检查未保存草稿的保留/清空及移除凭证后的失效，
+结果为 `browser-targeted.json`，不覆盖主要验收证据。
+通过结论只适用于实际执行的浏览器、窗口尺寸和路径，不代表未运行的跨浏览器或真实模型验收。

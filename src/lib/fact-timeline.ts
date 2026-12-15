@@ -19,6 +19,7 @@
 
 import type { ExtractedField } from '@/types/extraction';
 import type { UserCaseContext } from '@/types/user-case';
+import { canConfirmField, formatFieldBasis } from '@/lib/field-provenance';
 
 /** 条目来源。界面必须把它显示成「凭证字段」或「用户填写」。 */
 export type FactTimelineSource = 'evidence' | 'user';
@@ -97,17 +98,20 @@ function findConfirmedTransactionDate(fields: ExtractedField[]): {
   present: boolean;
   value: string | null;
   unknown: boolean;
+  basisLabel?: string;
 } {
   const field = fields.find((item) => item.key === 'transactionDate');
-  if (field === undefined || !field.confirmed) {
+  if (field === undefined || !field.confirmed || !canConfirmField(field)) {
     return { present: false, value: null, unknown: false };
   }
-  const value = field.value === null ? null : text(field.value);
-  if (value === null) {
+  if (field.value === null) {
     // 已确认，但没有值 —— 用户明确确认「这一项未知」。
-    return { present: true, value: null, unknown: true };
+    return { present: true, value: null, unknown: true, basisLabel: formatFieldBasis(field) };
   }
-  return { present: true, value, unknown: false };
+  const value = text(field.value);
+  // 空白串是不可用输入，不冒充用户明确确认未知的 null。
+  if (value === null) return { present: false, value: null, unknown: false };
+  return { present: true, value, unknown: false, basisLabel: formatFieldBasis(field) };
 }
 
 /**
@@ -136,6 +140,7 @@ export function buildFactTimeline(
       value: transaction.value,
       source: 'evidence',
       status: 'known',
+      note: transaction.basisLabel,
     });
   } else if (transaction.present && transaction.unknown) {
     items.push({
@@ -144,6 +149,7 @@ export function buildFactTimeline(
       value: '尚未提供',
       source: 'evidence',
       status: 'unknown',
+      note: transaction.basisLabel,
     });
   }
   // 未确认的字段不生成条目：不把未确认内容当作事实。

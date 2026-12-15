@@ -30,23 +30,29 @@
  *   · 不把结果称为「法律分析」或「权益分析」。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 
 import {
   AI_SUMMARY_FALLBACK_MESSAGE,
   buildLocalSummary,
 } from '@/lib/ai-summary-local';
-import { FACT_TIMELINE_STATUS_LABELS, buildFactTimeline } from '@/lib/fact-timeline';
-import { buildMaterialChecklist } from '@/lib/material-checklist';
+import { buildAISummaryInput, summarySnapshotKey } from '@/lib/ai-summary-input';
 import {
-  AI_SUMMARY_SENDABLE_FIELD_KEYS,
-  AI_SUMMARY_SOURCE_LABELS,
-  AI_SUMMARY_USER_CONTEXT_KEYS,
-} from '@/types/ai-summary';
+  createSummaryRequestState,
+  runGuardedSummaryRequest,
+  type SummaryRequestState,
+  type SummaryRequestToken,
+} from '@/lib/summary-request-state';
+import { AI_SUMMARY_SOURCE_LABELS } from '@/types/ai-summary';
 import type {
-  AISummaryConfirmedField,
-  AISummaryInput,
   AISummaryResult,
   AISummaryUserContextKey,
 } from '@/types/ai-summary';
@@ -60,37 +66,11 @@ type AISummarySectionProps = {
   fields: ExtractedField[];
   /** 页面上的用户陈述（只读取，绝不写回）。 */
   userContext: UserCaseContext;
+  /** 仅供本机判断凭证是否已更换或移除，绝不进入请求。 */
+  evidenceVersion: string;
+  /** 生成摘要或开始请求也属于本交易的工作，供替换确认使用。 */
+  onActivity?: () => void;
 };
-
-/**
- * 时间线条目 → 对应的用户陈述键。
- *
- * `null` 表示该条目来自凭证字段（只有已确认的交易日期才会出现）。
- * 这个映射用于**只发送用户勾选过的内容**：
- * 没勾选「事情经过」时，时间线里的「事情经过」条目也不能被发送出去。
- */
-const TIMELINE_USER_KEY: Record<string, AISummaryUserContextKey | null> = {
-  'transaction-date': null,
-  'issue-discovered': 'issueDiscoveredAt',
-  'incident-description': 'incidentDescription',
-  'merchant-response': 'merchantResponseSummary',
-};
-
-/** 只有已确认且有值的凭证字段才允许发送，且订单号不在范围内。 */
-function pickConfirmedFields(fields: ExtractedField[]): AISummaryConfirmedField[] {
-  const allowed = new Set<string>(AI_SUMMARY_SENDABLE_FIELD_KEYS);
-  const picked: AISummaryConfirmedField[] = [];
-  for (const field of fields) {
-    if (!allowed.has(field.key)) continue;
-    if (!field.confirmed) continue;
-    const value = field.value;
-    if (typeof value !== 'string') continue;
-    const trimmed = value.trim();
-    if (trimmed === '') continue;
-    picked.push({ key: field.key, label: field.label, value: trimmed });
-  }
-  return picked;
-}
 
 /** 窄范围判断：非 null、非数组的对象。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -148,6 +128,8 @@ function readResult(value: unknown): AISummaryResult | null {
 export default function AISummarySection({
   fields,
   userContext,
+  evidenceVersion,
+  onActivity,
 }: AISummarySectionProps) {
   /** 确认对话框是否打开。 */
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -157,24 +139,46 @@ export default function AISummarySection({
   useEffect(() => {
     setPortalReady(true);
   }, []);
-  /** 是否正在请求。 */
-  const [loading, setLoading] = useState(false);
-  /** 结果：只存在于本组件，刷新即清空。 */
-  const [result, setResult] = useState<AISummaryResult | null>(null);
+  const [dialogMode, setDialogMode] = useState<'remote' | 'local'>('remote');
+  const [pending, setPending] = useState<SummaryRequestToken | null>(null);
+  /** 结果绑定生成时的输入快照；旧摘要不参与当前结果展示。 */
+  const [savedResult, setSavedResult] = useState<{
+    inputKey: string;
+    value: AISummaryResult;
+  } | null>(null);
+  const [expired, setExpired] = useState(false);
   /** 用户勾选要发送的陈述栏（默认全不勾选）。 */
   const [selectedKeys, setSelectedKeys] = useState<
     Partial<Record<AISummaryUserContextKey, boolean>>
   >({});
 
-  /**
-   * 将要发送的已确认凭证字段。
-   *
-   * 只读派生，不复制页面状态；`useMemo` 依赖真实的 `fields`。
-   */
-  const confirmedFields = useMemo(
-    () => pickConfirmedFields(fields),
-    [fields],
+  const input = useMemo(
+    () => buildAISummaryInput(fields, userContext, selectedKeys),
+    [fields, userContext, selectedKeys],
   );
+  const inputKey = summarySnapshotKey(input, evidenceVersion);
+  const requestStateRef = useRef<SummaryRequestState | null>(null);
+  if (requestStateRef.current === null) {
+    requestStateRef.current = createSummaryRequestState(inputKey);
+  }
+  const requestState = requestStateRef.current;
+  const result = savedResult?.inputKey === inputKey ? savedResult.value : null;
+  const loading = pending !== null && pending.inputKey === inputKey;
+
+  useLayoutEffect(() => {
+    requestState.mount();
+    return () => requestState.unmount();
+  }, [requestState]);
+
+  // 在提交后的布局阶段失效，晚到的 Promise 回包不能抢在普通 effect 前写回。
+  useLayoutEffect(() => {
+    if (!requestState.replaceInput(inputKey)) return;
+    setPending(null);
+    if (savedResult !== null || pending !== null) {
+      setSavedResult(null);
+      setExpired(true);
+    }
+  }, [inputKey, pending, requestState, savedResult]);
 
   const toggleKey = useCallback((key: AISummaryUserContextKey) => {
     setSelectedKeys((previous) => ({
@@ -183,105 +187,67 @@ export default function AISummarySection({
     }));
   }, []);
 
-  /**
-   * 按用户勾选构造发送输入。
-   *
-   * 关键点：派生内容（时间线、材料清单）也受勾选约束——
-   * 没勾选 `evidenceNotes` 时，材料清单**整体不发送**，
-   * 因为它的 `note` 会直接引用用户原文。否则勾选就形同虚设。
-   */
-  const buildInput = useCallback((): AISummaryInput => {
-    const selected = selectedKeys;
-    const sentContext: Partial<Record<AISummaryUserContextKey, string>> = {};
-    const skipped: AISummaryUserContextKey[] = [];
+  /** 本地与外发模式都先展示相同的派生预览，再由用户主动确认。 */
+  const openDialog = (mode: 'remote' | 'local') => {
+    // 重新打开预览视为一次新的选择，原请求不能干预新对话框。
+    requestState.cancel();
+    setPending(null);
+    setDialogMode(mode);
+    setDialogOpen(true);
+  };
 
-    for (const key of AI_SUMMARY_USER_CONTEXT_KEYS) {
-      const raw = userContext[key];
-      const trimmed = typeof raw === 'string' ? raw.trim() : '';
-      if (trimmed === '') continue; // 空的既不发送，也不记为"跳过"
-      if (selected[key] === true) {
-        sentContext[key] = trimmed;
-      } else {
-        skipped.push(key);
-      }
-    }
-
-    const timeline = buildFactTimeline(fields, userContext)
-      .filter((item) => {
-        const userKey = TIMELINE_USER_KEY[item.id] ?? null;
-        if (userKey === null) return true; // 凭证字段来源
-        return sentContext[userKey] !== undefined;
-      })
-      .map((item) => ({
-        label: item.label,
-        value: item.value,
-        source: item.source,
-        status: FACT_TIMELINE_STATUS_LABELS[item.status],
-      }));
-
-    // 材料清单的 note 会引用原文，因此只有勾选「证据材料情况」时才发送
-    const materials =
-      sentContext.evidenceNotes === undefined
-        ? []
-        : buildMaterialChecklist(userContext).map((item) => ({
-            label: item.label,
-            note: item.note,
-            status: item.status,
-          }));
-
-    return {
-      confirmedFields,
-      userContext: sentContext,
-      userSkippedKeys: skipped,
-      timeline,
-      materials,
-    };
-  }, [confirmedFields, fields, selectedKeys, userContext]);
-
-  /** 请求服务端生成摘要；任何失败都退回本地整理结果。 */
+  /** 只接受仍属于当前输入与当前组件的结果，包括失败后的本地回退。 */
   const handleConfirm = useCallback(async () => {
-    const input = buildInput();
-    setLoading(true);
-
-    try {
-      const response = await fetch('/api/summarize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
+    onActivity?.();
+    requestState.replaceInput(inputKey);
+    if (dialogMode === 'local') {
+      requestState.cancel();
+      setPending(null);
+      setSavedResult({
+        inputKey,
+        value: buildLocalSummary(
+          input,
+          '仅在本机按已确认字段和本次勾选的陈述整理，未发送任何请求。',
+        ),
       });
-
-      let body: unknown = null;
-      try {
-        body = await response.json();
-      } catch {
-        body = null;
-      }
-
-      if (response.ok && isRecord(body) && body.success === true) {
-        const parsed = readResult(body.result);
-        if (parsed !== null) {
-          setResult(parsed);
-          setDialogOpen(false);
-          return;
-        }
-      }
-
-      // 服务端拒绝或返回结构不符：显示本地整理结果，并说明原因
-      setResult(buildLocalSummary(input, AI_SUMMARY_FALLBACK_MESSAGE));
+      setExpired(false);
       setDialogOpen(false);
-    } catch {
-      // 网络层失败：本地整理结果，绝不声称"已生成降级摘要"
-      setResult(buildLocalSummary(input, AI_SUMMARY_FALLBACK_MESSAGE));
-      setDialogOpen(false);
-    } finally {
-      setLoading(false);
+      return;
     }
-  }, [buildInput]);
+    const token = requestState.begin();
+    setPending(token);
+    setDialogOpen(false);
+    await runGuardedSummaryRequest({
+      state: requestState,
+      token,
+      transport: async () => {
+        const response = await fetch('/api/summarize', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(input),
+        });
+        const body: unknown = await response.json();
+        if (!response.ok || !isRecord(body) || body.success !== true) {
+          throw new Error('SUMMARY_UNAVAILABLE');
+        }
+        const parsed = readResult(body.result);
+        if (parsed === null) throw new Error('INVALID_SUMMARY');
+        return parsed;
+      },
+      fallback: () => buildLocalSummary(input, AI_SUMMARY_FALLBACK_MESSAGE),
+      commit: (value) => {
+        setSavedResult({ inputKey, value });
+        setExpired(false);
+      },
+      settled: () => setPending(null),
+    });
+  }, [dialogMode, input, inputKey, onActivity, requestState]);
 
   const handleCancel = useCallback(() => {
-    if (loading) return;
+    requestState.cancel();
+    setPending(null);
     setDialogOpen(false);
-  }, [loading]);
+  }, [requestState]);
 
   const sourceLabel = result === null ? null : AI_SUMMARY_SOURCE_LABELS[result.source];
 
@@ -298,14 +264,34 @@ export default function AISummarySection({
       </h2>
 
       <p className="mt-2 text-sm leading-relaxed text-slate-600">
-        把你已经确认的凭证字段和填写的事实陈述，交给官方 DeepSeek 文本接口整理成一份摘要，
-        并列出还缺少哪些信息。
+        可以先在本机整理已确认字段和本次勾选的陈述，也可确认发送后交给
+        官方 DeepSeek 文本接口生成摘要。
       </p>
       <p className="mt-1 text-sm leading-relaxed text-slate-600">
         这是<strong className="font-semibold">信息整理</strong>，不是法律分析，
         也不判断谁对谁错。结果只在本页面展示，
         <strong className="font-semibold">不会修改你填写的任何内容</strong>。
       </p>
+
+      {expired ? (
+        <p
+          role="status"
+          data-testid="summary-expired"
+          className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+        >
+          整理依据或本次选用的内容已变化，旧摘要已作废。请重新核对预览后生成。
+        </p>
+      ) : null}
+
+      {loading ? (
+        <p
+          role="status"
+          data-testid="summary-loading"
+          className="mt-3 text-sm text-ocean-deep"
+        >
+          正在整理。你可以继续核对或新建交易；输入或凭证变化后，原请求的结果将不会采用。
+        </p>
+      ) : null}
 
       {/* ---------- 未生成时的说明与触发按钮 ---------- */}
       {result === null ? (
@@ -316,7 +302,7 @@ export default function AISummarySection({
           </p>
           <p className="mt-1 text-xs leading-relaxed text-slate-500">
             默认只发送已确认的商家名称、商品或服务名称、金额、交易日期；
-            订单号不发送，用户陈述需要你自己勾选，未确认的字段不会发送。
+            不发送结构化订单号字段；用户陈述需要你自己勾选并按原文处理，未确认字段不会发送。
           </p>
           {/*
             主操作按钮：使用 primary 作为「主要操作」的唯一强调色，
@@ -327,18 +313,26 @@ export default function AISummarySection({
           */}
           <button
             type="button"
-            onClick={() => setDialogOpen(true)}
-            disabled={loading}
+            data-testid="summary-open-remote"
+            onClick={() => openDialog('remote')}
             className="field-action-button mt-3 rounded-md bg-primary px-4 py-2.5 text-sm font-semibold text-white hover:bg-primary-hover disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 disabled:hover:bg-slate-300"
           >
             查看发送内容并生成
+          </button>
+          <button
+            type="button"
+            data-testid="summary-open-local"
+            onClick={() => openDialog('local')}
+            className="field-action-button ml-2 mt-3 rounded-md border border-ocean-border bg-white px-4 py-2.5 text-sm font-semibold text-ocean-deep hover:bg-ocean-soft disabled:opacity-60"
+          >
+            仅本地整理
           </button>
         </div>
       ) : null}
 
       {/* ---------- 结果 ---------- */}
       {result !== null ? (
-        <div className="mt-4 min-w-0">
+        <div data-testid="summary-result" className="mt-4 min-w-0">
           {/* 来源必须显示文字，不能只靠颜色 */}
           {/*
             flex 子项默认 min-width: auto，遇到不可断的长字符串时无法收缩，
@@ -447,11 +441,19 @@ export default function AISummarySection({
 
           <button
             type="button"
-            onClick={() => setDialogOpen(true)}
-            disabled={loading}
+            data-testid="summary-open-remote"
+            onClick={() => openDialog('remote')}
             className="field-action-button mt-3 rounded-md bg-primary px-4 py-2.5 text-sm font-semibold text-white hover:bg-primary-hover disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 disabled:hover:bg-slate-300"
           >
             重新生成
+          </button>
+          <button
+            type="button"
+            data-testid="summary-open-local"
+            onClick={() => openDialog('local')}
+            className="field-action-button ml-2 mt-3 rounded-md border border-ocean-border bg-white px-4 py-2.5 text-sm font-semibold text-ocean-deep hover:bg-ocean-soft disabled:opacity-60"
+          >
+            仅本地整理
           </button>
           <p className="mt-1 text-xs text-slate-500">
             每次生成都需要重新确认发送内容。
@@ -472,7 +474,8 @@ export default function AISummarySection({
       {dialogOpen && portalReady && typeof document !== 'undefined'
         ? createPortal(
             <AISummaryConfirmDialog
-              confirmedFields={confirmedFields}
+              input={input}
+              mode={dialogMode}
               userContext={userContext}
               selectedKeys={selectedKeys}
               onToggleKey={toggleKey}

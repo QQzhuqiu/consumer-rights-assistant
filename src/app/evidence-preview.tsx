@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { LocalMaterial } from '@/types/extraction';
 
 /**
  * 凭证选择与本地预览组件（阶段四）。
@@ -13,10 +14,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  *
  * 对象 URL 生命周期（集中在此文件内，便于审查）：
  *   · 创建：校验通过后创建，并把当前 URL 存入 objectUrlRef；
- *   · 替换：先释放旧 URL，再创建新 URL；
+ *   · 替换：先成功创建新 URL，再释放旧 URL；失败时保留旧预览；
  *   · 移除：释放 URL 并清空状态；
  *   · 卸载：useEffect 清理函数释放仍存在的 URL。
- *   任何时候最多只有一个对象 URL 存活，且不会在渲染过程中重复创建。
+ *   替换完成后只保留一个对象 URL，且不会在渲染过程中重复创建。
  */
 
 /** 单文件上限：10 MiB */
@@ -88,7 +89,13 @@ function validateFile(file: File): string | null {
   return null;
 }
 
-export default function EvidencePreview() {
+export default function EvidencePreview({
+  onMaterialChange,
+  demoMode = false,
+}: {
+  onMaterialChange: (material: LocalMaterial | null) => void;
+  demoMode?: boolean;
+}) {
   const inputRef = useRef<HTMLInputElement>(null);
 
   /**
@@ -99,6 +106,7 @@ export default function EvidencePreview() {
 
   const [selected, setSelected] = useState<SelectedEvidence | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   /** PDF 内嵌预览失败时置为 true，改用文本占位 */
   const [pdfEmbedFailed, setPdfEmbedFailed] = useState(false);
 
@@ -117,6 +125,14 @@ export default function EvidencePreview() {
     };
   }, [releaseObjectUrl]);
 
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    const handleCancel = () => setNotice('已取消选择，现有凭证与核对内容保持原样。');
+    input.addEventListener('cancel', handleCancel);
+    return () => input.removeEventListener('cancel', handleCancel);
+  }, []);
+
   /** 清空原生 input 的值，使再次选择同一个文件也能触发 change 事件 */
   const resetInputValue = useCallback(() => {
     if (inputRef.current !== null) {
@@ -126,30 +142,44 @@ export default function EvidencePreview() {
 
   const handleFileChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
+      if (demoMode) return;
       const file = event.target.files?.[0] ?? null;
 
-      // 用户取消对话框：保持现状，不做任何清理
-      if (file === null) return;
+      if (file === null) {
+        setNotice('已取消选择，现有凭证与核对内容保持原样。');
+        return;
+      }
 
       const validationMessage = validateFile(file);
 
       if (validationMessage !== null) {
-        // 校验失败：释放可能存在的旧 URL，清空预览，仅展示错误
-        releaseObjectUrl();
-        setSelected(null);
-        setPdfEmbedFailed(false);
-        setError(validationMessage);
+        setError(`${validationMessage} 现有凭证与核对内容已保留。`);
+        setNotice(null);
         resetInputValue();
         return;
       }
 
-      // 校验通过：先释放旧 URL（替换场景），再创建新 URL
+      let objectUrl: string;
+      let materialId: string;
+      try {
+        materialId = crypto.randomUUID();
+        objectUrl = URL.createObjectURL(file);
+      } catch {
+        setError('无法建立本地预览，现有凭证与核对内容已保留，请重新选择。');
+        setNotice(null);
+        resetInputValue();
+        return;
+      }
+      const replacing = objectUrlRef.current !== null;
       releaseObjectUrl();
-
-      const objectUrl = URL.createObjectURL(file);
       objectUrlRef.current = objectUrl;
 
       setError(null);
+      setNotice(
+        replacing
+          ? '凭证已替换。依赖原凭证的字段保留为待核对草稿，请重新核对依据。'
+          : '凭证已在本地打开。请对照填写字段，并为每个字段选择填写依据。',
+      );
       setPdfEmbedFailed(false);
       setSelected({
         file,
@@ -157,22 +187,25 @@ export default function EvidencePreview() {
         kind: file.type === 'application/pdf' ? 'pdf' : 'image',
         typeLabel: TYPE_LABELS[file.type] ?? file.type,
       });
+      onMaterialChange({ id: materialId, name: file.name });
     },
-    [releaseObjectUrl, resetInputValue],
+    [demoMode, onMaterialChange, releaseObjectUrl, resetInputValue],
   );
 
   const handleRemove = useCallback(() => {
     releaseObjectUrl();
     setSelected(null);
     setError(null);
+    setNotice('凭证已移除。依赖它的字段保留为待核对草稿。');
     setPdfEmbedFailed(false);
     resetInputValue();
-  }, [releaseObjectUrl, resetInputValue]);
+    onMaterialChange(null);
+  }, [onMaterialChange, releaseObjectUrl, resetInputValue]);
 
   /**
    * 替换：清空 input 值后重新打开文件选择框。
    * 无论用户是否最终选中文件，现有预览都保持不变；选中新文件时走 handleFileChange
-   * 的「先释放旧 URL、再创建新 URL」路径。
+   * 的「先建立新 URL、再释放旧 URL」路径。
    */
   const handleReplace = useCallback(() => {
     resetInputValue();
@@ -200,6 +233,11 @@ export default function EvidencePreview() {
           文件仅在浏览器本地预览，不会上传服务器。
         </strong>
       </p>
+      {demoMode && (
+        <p className="mt-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          当前正在试用合成示例。请切换到「整理本人交易」后选择自己的凭证。
+        </p>
+      )}
 
       {/* ---------- 原生文件选择控件 ---------- */}
       <div className="mt-4">
@@ -213,6 +251,8 @@ export default function EvidencePreview() {
           ref={inputRef}
           id="evidence-file-input"
           type="file"
+          data-testid="evidence-file-input"
+          disabled={demoMode}
           accept={ACCEPT_ATTR}
           onChange={handleFileChange}
           aria-describedby={hasError ? 'evidence-hint evidence-error' : 'evidence-hint'}
@@ -231,11 +271,16 @@ export default function EvidencePreview() {
           {error}
         </p>
       )}
+      {notice && (
+        <p role="status" data-testid="evidence-notice" className="mt-3 text-sm leading-relaxed text-slate-600">
+          {notice}
+        </p>
+      )}
 
       {/* ---------- 未选择文件时的空状态 ---------- */}
       {selected === null && (
         <p className="mt-4 rounded-md border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center text-sm text-slate-500">
-          选择图片或 PDF 凭证进行预览
+          {demoMode ? '示例字段使用合成数据，不关联你的文件' : '选择图片或 PDF 凭证进行预览'}
         </p>
       )}
 
@@ -307,6 +352,7 @@ export default function EvidencePreview() {
             <div className="mt-3 flex flex-wrap gap-2">
               <button
                 type="button"
+                data-testid="evidence-replace"
                 onClick={handleReplace}
                 className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
               >
@@ -314,6 +360,7 @@ export default function EvidencePreview() {
               </button>
               <button
                 type="button"
+                data-testid="evidence-remove"
                 onClick={handleRemove}
                 className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
               >

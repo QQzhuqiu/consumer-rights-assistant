@@ -14,6 +14,7 @@ import {
   createInitialFields,
   getFixtureMeta,
 } from '@/lib/extraction-fixture';
+import { applyFieldEdit, canConfirmField, formatFieldBasis } from '@/lib/field-provenance';
 import {
   CONFIDENCE_LABELS,
   FIELD_LABELS,
@@ -21,32 +22,14 @@ import {
   STATUS_LABELS,
   type ExtractedField,
   type FieldConfidence,
+  type FieldBasis,
+  type LocalMaterial,
 } from '@/types/extraction';
 
 /**
- * 识别结果核对组件（阶段 4.2a）。
- *
- * 严格边界：
- *   · 数据来源是 `src/lib/extraction-fixture.ts` 中的**固定样例**，
- *     **不是**真实视觉模型输出，本阶段不调用任何模型；
- *   · **不发起任何网络请求**、不上传文件、不读取环境变量；
- *   · **不写入** localStorage / sessionStorage / IndexedDB，刷新即恢复初始样例；
- *   · 不做 OCR、不做数据库读写、不做时间线/法规检索/材料生成。
- *
- * 三种状态各自独立，互不替代：
- *   · `confidence` —— 模型/识别结果的置信度，**只对 fixture 来源有意义**；
- *   · `source`     —— 数据从哪里来（fixture / user / model / unconfirmed）；
- *   · `confirmed`  —— 用户是否已明确确认。
- *
- * 因此用户手填**不会**获得模型置信度：`confidence` 保持原值不变，
- * 由渲染层按 `source` 显示「模型置信度：不适用（用户填写）」，
- * 避免把用户输入伪装成模型评估。
- *
- * 编辑与确认严格分离：
- *   · 「确认」只把 confirmed 置 true，不改 value / confidence / source；
- *   · 「编辑并保存」在内容确有变化时把 source 置 'user'、confirmed 置 false，
- *     必须再单独确认；
- *   · 若内容未实际变化（含仅增删首尾空格），保存只退出编辑，不改动任何字段状态。
+ * 本人交易由用户对照材料或凭记忆手填，示例模式才提供合成数据。
+ * 录入作者、填写依据与确认状态独立呈现；本组件不提取、不上传文件。
+ * 原样保存不写回字段，实质修改或显式重选依据后必须重新确认。
  */
 
 /** 低置信度与未知使用更醒目的样式，但状态同时以文本呈现，不只依赖颜色。 */
@@ -183,11 +166,15 @@ type ExtractionReviewProps = {
   fields: ExtractedField[];
   /** 写回更新后的完整字段数组。支持函数式更新，行为与原 `useState` 一致。 */
   onFieldsChange: React.Dispatch<React.SetStateAction<ExtractedField[]>>;
+  mode: 'own' | 'demo';
+  material: LocalMaterial | null;
 };
 
 export default function ExtractionReview({
   fields,
   onFieldsChange,
+  mode,
+  material,
 }: ExtractionReviewProps) {
   const meta = getFixtureMeta();
 
@@ -201,6 +188,17 @@ export default function ExtractionReview({
   const [editingKey, setEditingKey] = useState<string | null>(null);
   /** 编辑态下的草稿文本。取消编辑时直接丢弃，不影响字段状态。 */
   const [draftValue, setDraftValue] = useState('');
+  // undefined 表示保留原依据；材料选择保存当时的 id，不能随新文件自动换绑。
+  const [draftBasis, setDraftBasis] = useState<FieldBasis | undefined>(undefined);
+  useEffect(() => {
+    setDraftBasis((previous) =>
+      previous?.kind === 'material' &&
+      previous.status === 'current' &&
+      previous.materialId !== material?.id
+        ? { ...previous, status: material ? 'replaced' : 'removed' }
+        : previous,
+    );
+  }, [material]);
 
   /**
    * 分析输入预览。
@@ -302,7 +300,7 @@ export default function ExtractionReview({
   );
 
   /**
-   * 确认：只设置 confirmed，不动 value / confidence / source。
+   * 确认不改 value / confidence；首次明确确认未知时记录为用户陈述。
    *
    * 焦点**留在当前字段**：确认后该字段的确认按钮会被「撤销确认」按钮替换，
    * 因此把焦点交给同一字段的「撤销确认」按钮。
@@ -310,7 +308,10 @@ export default function ExtractionReview({
    */
   const handleConfirm = useCallback(
     (field: ExtractedField) => {
-      updateField(field.key, { confirmed: true });
+      if (!canConfirmField(field)) return;
+      updateField(field.key, field.source === 'unconfirmed' && field.value === null
+        ? { confirmed: true, source: 'user', basis: { kind: 'memory' } }
+        : { confirmed: true });
       requestFocus({ kind: 'confirm', key: field.key });
     },
     [requestFocus, updateField],
@@ -330,6 +331,7 @@ export default function ExtractionReview({
     (field: ExtractedField) => {
       setEditingKey(field.key);
       setDraftValue(field.value ?? '');
+      setDraftBasis(undefined);
       requestFocus({ kind: 'input' });
     },
     [requestFocus],
@@ -340,6 +342,7 @@ export default function ExtractionReview({
     (key: string) => {
       setEditingKey(null);
       setDraftValue('');
+      setDraftBasis(undefined);
       requestFocus({ kind: 'edit', key });
     },
     [requestFocus],
@@ -349,54 +352,35 @@ export default function ExtractionReview({
    * 保存编辑。
    *
    * 先做规范化比较（`null` 与空串都视为空值、忽略首尾空格）：
-   *   · **内容没有实际变化 → 完全不写回字段状态**，只退出编辑。
+   *   · **内容没有实际变化且未重选依据 → 不写回字段状态**，只退出编辑。
    *     用户只是打开了编辑框、没改东西就保存，既不是"修改"，也不是"标记未知"，
    *     因此 value / confidence / source / confirmed 全部保持原样
    *     （原本已确认的仍是已确认，用户来源的仍是用户来源，不会退回 fixture）。
-   *   · 内容确有变化 → 走下面的写回逻辑。
+   *   · 内容确有变化或显式重选依据 → 写回并撤销确认。
    *
    * 内容变化时：`source` 改为 'user'，`confirmed` 归零（必须重新确认）。
-   * `confidence` 一律**不修改**：用户手填不产生模型置信度，
-   * 界面会按 source 显示「模型置信度：不适用（用户填写）」。
-   * 内容为空即视为该字段未知（value: null），同样仍未确认。
+   * 有值时保留置信度元数据；本人模式不显示模型置信度。
+   * 内容清空时记录 value: null、confidence: unknown，仍需单独确认。
+   * 旧依据未经重新核对仍不可确认，保存后焦点回到重新核对按钮。
    *
    * 比较基准是**进入编辑时的 `field.value`**，不从 fixture 反推。
    */
   const handleSaveEdit = useCallback(
     (field: ExtractedField) => {
-      const trimmed = draftValue.trim();
-      // 进入编辑时的字段值作为基准；null 与空字符串都归一为空串
-      const originalValue = field.value?.trim() ?? '';
-      const hasChanged = originalValue !== trimmed;
-
-      // 内容未变化：不调用 updateField，退出编辑并清空草稿，焦点回到该字段当前的确认按钮
-      if (!hasChanged) {
-        setEditingKey(null);
-        setDraftValue('');
-        requestFocus({ kind: 'confirm', key: field.key });
-        return;
+      let chosenBasis = draftBasis;
+      if (chosenBasis?.kind === 'material' && chosenBasis.status === 'current' && chosenBasis.materialId !== material?.id) {
+        chosenBasis = { ...chosenBasis, status: material ? 'replaced' : 'removed' };
       }
-
-      if (trimmed === '') {
-        updateField(field.key, {
-          value: null,
-          confidence: 'unknown',
-          source: 'user',
-          confirmed: false,
-        });
-      } else {
-        updateField(field.key, {
-          value: trimmed,
-          source: 'user',
-          confirmed: false,
-        });
+      const edited = applyFieldEdit(field, draftValue, chosenBasis);
+      if (edited !== field) {
+        onFieldsChange((previous) => previous.map((item) => item.key === field.key ? edited : item));
       }
-
       setEditingKey(null);
       setDraftValue('');
-      requestFocus({ kind: 'confirm', key: field.key });
+      setDraftBasis(undefined);
+      requestFocus({ kind: canConfirmField(edited) ? 'confirm' : 'edit', key: field.key });
     },
-    [draftValue, requestFocus, updateField],
+    [draftBasis, draftValue, material, onFieldsChange, requestFocus],
   );
 
   /**
@@ -448,6 +432,8 @@ export default function ExtractionReview({
         confidence: 'unknown',
         source: 'user',
         confirmed: false,
+        basis: { kind: 'memory' },
+        note: undefined,
       });
       setEditingKey(null);
       setDraftValue('');
@@ -472,6 +458,7 @@ export default function ExtractionReview({
    */
   const handleRestoreSample = useCallback(
     (field: ExtractedField) => {
+      if (mode !== 'demo') return;
       const original = getFixtureField(field.key);
       if (original === undefined) return;
 
@@ -484,15 +471,24 @@ export default function ExtractionReview({
       setDraftValue('');
       requestFocus({ kind: 'confirm', key: field.key });
     },
-    [requestFocus, onFieldsChange],
+    [mode, requestFocus, onFieldsChange],
   );
 
   /**
-   * 全部确认：保留各字段当前的 value / source / confidence，只把 confirmed 置 true。
+   * 全部确认：跳过旧依据草稿；首次明确确认未知时记录为用户陈述。
    * 按钮随后变为 disabled，因此焦点移到确认进度，不停留在不可用的按钮上。
    */
   const handleConfirmAll = useCallback(() => {
-    onFieldsChange((previous) => previous.map((field) => ({ ...field, confirmed: true })));
+    onFieldsChange((previous) => previous.map((field) => {
+      if (!canConfirmField(field)) return field;
+      return {
+        ...field,
+        confirmed: true,
+        ...(field.source === 'unconfirmed' && field.value === null
+          ? { source: 'user' as const, basis: { kind: 'memory' as const } }
+          : {}),
+      };
+    }));
     setEditingKey(null);
     setDraftValue('');
     requestFocus({ kind: 'progress' });
@@ -503,13 +499,15 @@ export default function ExtractionReview({
    * 重置按钮本身不会被移除，焦点自然保留在它上面，因此不额外请求焦点。
    */
   const handleReset = useCallback(() => {
+    if (mode !== 'demo') return;
     onFieldsChange(createInitialFields());
     setEditingKey(null);
     setDraftValue('');
-  }, [onFieldsChange]);
+  }, [mode, onFieldsChange]);
 
   const confirmedCount = fields.filter((field) => field.confirmed).length;
   const allConfirmed = confirmedCount === fields.length;
+  const hasConfirmable = fields.some((field) => !field.confirmed && canConfirmField(field));
 
   return (
     <section
@@ -520,7 +518,7 @@ export default function ExtractionReview({
         id="extraction-heading"
         className="text-base font-semibold text-slate-900 sm:text-lg"
       >
-        识别结果核对（本地模拟）
+        {mode === 'demo' ? '字段核对（合成示例）' : '对照填写与核对'}
       </h2>
 
       {/* ---------- 键盘操作提示（辅助说明，不抢占主内容层级） ---------- */}
@@ -530,7 +528,7 @@ export default function ExtractionReview({
       </p>
 
       {/* ---------- 固定样例免责声明：必须醒目、不得省略 ---------- */}
-      <div
+      {mode === 'demo' ? <div
         role="note"
         className="mt-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm leading-relaxed text-amber-900"
       >
@@ -543,10 +541,15 @@ export default function ExtractionReview({
         <p className="mt-1 text-xs">
           （内容为合成示例，不含任何真实商户、订单或个人信息。）
         </p>
-      </div>
+      </div> : (
+        <p className="mt-3 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-sm leading-relaxed text-slate-700">
+          由你手动填写，尚未进行自动识别。请逐字段选择「对照当前凭证手填」或「凭记忆填写」，
+          再单独确认；尚不清楚的内容可以留空或明确确认为未知。
+        </p>
+      )}
 
       {/* ---------- 整体说明与状态 ---------- */}
-      <dl className="mt-3 grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
+      {mode === 'demo' && <dl className="mt-3 grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
         <div>
           <dt className="text-xs font-medium text-slate-500">数据来源</dt>
           <dd className="mt-0.5 text-slate-800">{SOURCE_LABELS.fixture}</dd>
@@ -555,9 +558,9 @@ export default function ExtractionReview({
           <dt className="text-xs font-medium text-slate-500">整体状态</dt>
           <dd className="mt-0.5 text-slate-800">{STATUS_LABELS[meta.status]}</dd>
         </div>
-      </dl>
+      </dl>}
 
-      {meta.globalNote !== undefined && (
+      {mode === 'demo' && meta.globalNote !== undefined && (
         <p className="mt-2 text-xs leading-relaxed text-slate-500">{meta.globalNote}</p>
       )}
 
@@ -578,11 +581,13 @@ export default function ExtractionReview({
         {fields.map((field) => {
           const isEditing = editingKey === field.key;
           const isUnknownValue = field.value === null;
-          const showRestore = canRestoreSample(field);
+          const showRestore = mode === 'demo' && canRestoreSample(field);
+          const invalidBasis = !canConfirmField(field);
 
           return (
             <li
               key={field.key}
+              data-testid={`field-${field.key}`}
               className="min-w-0 rounded-md border border-slate-200 p-3 sm:p-4"
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -597,7 +602,7 @@ export default function ExtractionReview({
                   {/* 当前值 */}
                   {isUnknownValue ? (
                     <p className="mt-1 text-sm font-medium text-slate-500">
-                      未能识别（没有可确认的值）
+                      {field.confirmed ? '已确认未知' : field.source === 'unconfirmed' ? '尚未填写' : '未知（待确认）'}
                     </p>
                   ) : (
                     <p className="mt-1 break-words text-sm text-slate-800">
@@ -607,13 +612,13 @@ export default function ExtractionReview({
 
                   {/* 置信度 + 来源 + 确认状态：全部为文本，不依赖颜色 */}
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                    <span
+                    {mode === 'demo' && <span
                       className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium ${confidenceBadgeClass(
                         field,
                       )}`}
                     >
                       {confidenceBadgeText(field)}
-                    </span>
+                    </span>}
                     <span className="inline-flex items-center rounded-full border border-slate-300 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-700">
                       来源：{SOURCE_LABELS[field.source]}
                     </span>
@@ -624,12 +629,20 @@ export default function ExtractionReview({
                           : 'border-slate-300 bg-white text-slate-600'
                       }`}
                     >
-                      {field.confirmed ? '已确认' : '未确认'}
+                      {field.confirmed ? '已确认' : field.value !== null || invalidBasis ? '待核对草稿' : '未确认'}
                     </span>
                   </div>
+                  <p data-testid={`field-basis-${field.key}`} className={`mt-2 text-xs leading-relaxed ${invalidBasis ? 'text-amber-800' : 'text-slate-600'}`}>
+                    {formatFieldBasis(field)}
+                  </p>
+                  {invalidBasis && (
+                    <p className="mt-1 text-xs leading-relaxed text-amber-800">
+                      保留原值供你重新核对。新凭证尚未支持该字段，重新选择依据后才能确认。
+                    </p>
+                  )}
 
                   {/* 备注 */}
-                  {field.note !== undefined && (
+                  {mode === 'demo' && field.note !== undefined && (
                     <p className="mt-2 text-xs leading-relaxed text-slate-500">
                       备注：{field.note}
                     </p>
@@ -651,15 +664,51 @@ export default function ExtractionReview({
                       draftInputRef.current = element;
                     }}
                     id={`extraction-input-${field.key}`}
+                    data-testid={`field-input-${field.key}`}
                     type="text"
                     value={draftValue}
                     onChange={(event) => setDraftValue(event.target.value)}
                     onKeyDown={(event) => handleEditorKeyDown(event, field)}
                     className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
                   />
+                  <label
+                    htmlFor={`field-basis-choice-${field.key}`}
+                    className="mt-3 block text-xs font-medium text-slate-700"
+                  >
+                    「{field.label}」的填写依据
+                  </label>
+                  <select
+                    id={`field-basis-choice-${field.key}`}
+                    data-testid={`field-basis-choice-${field.key}`}
+                    value={draftBasis?.kind === 'material'
+                      ? draftBasis.materialId === material?.id ? 'material' : 'prior'
+                      : draftBasis?.kind === 'memory' ? 'memory' : field.basis ? 'unchanged' : 'memory'}
+                    onChange={(event) => {
+                      if (event.target.value === 'memory') setDraftBasis({ kind: 'memory' });
+                      else if (event.target.value === 'material' && material) {
+                        setDraftBasis({
+                          kind: 'material',
+                          materialId: material.id,
+                          materialName: material.name,
+                          status: 'current',
+                        });
+                      } else setDraftBasis(undefined);
+                    }}
+                    className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
+                  >
+                    {field.basis && <option value="unchanged">保留原填写依据</option>}
+                    {draftBasis?.kind === 'material' && draftBasis.materialId !== material?.id && (
+                      <option value="prior" disabled>刚选择的依据已替换或移除，请重新选择</option>
+                    )}
+                    <option value="memory">凭记忆填写</option>
+                    <option value="material" disabled={!material || mode === 'demo'}>
+                      {material && mode === 'own' ? `对照当前凭证手填：${material.name}` : '对照当前凭证手填（请先选择凭证）'}
+                    </option>
+                  </select>
                   <div className="mt-2 flex flex-wrap gap-2">
                     <button
                       type="button"
+                      data-testid={`field-save-${field.key}`}
                       onClick={() => handleSaveEdit(field)}
                       className="field-action-button rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700"
                     >
@@ -674,8 +723,8 @@ export default function ExtractionReview({
                     </button>
                   </div>
                   <p className="mt-2 text-xs leading-relaxed text-slate-500">
-                    保存后该字段来源会变为「用户修改」，并回到未确认状态，需要再单独确认。
-                    用户填写的值不会被标注为模型置信度；若内容没有实际改动，保存不会改变该字段。
+                    内容变化或重新选择依据后须再确认。仅原样保存会保留来源、依据与确认状态。
+                    选择凭证只建立本地引用，不代表内容已识别或已被独立验证。
                   </p>
                 </div>
               ) : (
@@ -688,6 +737,7 @@ export default function ExtractionReview({
                         confirmRefs.current.set(field.key, element);
                       }}
                       onClick={() => handleUnconfirm(field)}
+                      data-testid={`field-unconfirm-${field.key}`}
                       className="field-action-button rounded-md border border-slate-300 bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-200"
                     >
                       撤销确认
@@ -699,8 +749,10 @@ export default function ExtractionReview({
                         confirmRefs.current.set(field.key, element);
                       }}
                       onClick={() => handleConfirm(field)}
+                      data-testid={`field-confirm-${field.key}`}
+                      disabled={invalidBasis}
                       /* 值为 null 时按钮必须明确表达「确认该字段未知」 */
-                      className="field-action-button rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700"
+                      className="field-action-button rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:bg-slate-400"
                     >
                       {isUnknownValue ? `确认「${field.label}」未知` : '确认该字段'}
                     </button>
@@ -712,9 +764,10 @@ export default function ExtractionReview({
                       editRefs.current.set(field.key, element);
                     }}
                     onClick={() => handleStartEdit(field)}
+                    data-testid={`field-edit-${field.key}`}
                     className="field-action-button rounded-md border border-slate-300 bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-200"
                   >
-                    修改此字段
+                    {invalidBasis ? '重新核对依据' : '填写 / 修改此字段'}
                   </button>
 
                   {!isUnknownValue && (
@@ -748,26 +801,32 @@ export default function ExtractionReview({
         <button
           type="button"
           onClick={handleConfirmAll}
-          disabled={allConfirmed}
+          data-testid="fields-confirm-all"
+          disabled={allConfirmed || !hasConfirmable}
           className="field-action-button rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-900 disabled:bg-slate-400 disabled:hover:bg-slate-400"
         >
           全部确认
         </button>
-        <button
+        {mode === 'demo' && <button
           type="button"
           onClick={handleReset}
           className="field-action-button rounded-md border border-slate-300 bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-200"
         >
           重置为样例
-        </button>
+        </button>}
       </div>
+      {fields.some((field) => !canConfirmField(field)) && (
+        <p className="mt-2 text-xs text-amber-800">「全部确认」会跳过原依据已替换或移除的草稿。</p>
+      )}
 
-      <p className="mt-3 text-xs leading-relaxed text-slate-500">
+      {mode === 'demo' ? <p className="mt-3 text-xs leading-relaxed text-slate-500">
         「重置为样例」只是把本页字段恢复成上方的固定样例，不会重新识别、也不会请求任何服务。
         「恢复样例状态」只影响当前一个字段，取值来自固定样例本身；对样例中本就未知的字段，
         恢复后回到"未知"状态，不会伪造样例值。
-        本页不使用任何持久化存储：刷新页面后会恢复初始样例，编辑与确认状态随之清除。
-      </p>
+        本页不使用任何持久化存储，刷新页面后回到空白本人交易。
+      </p> : <p className="mt-3 text-xs leading-relaxed text-slate-500">
+        填写、修改与确认仅保存在当前页面，刷新后清空。文件和填写依据不会自动变成已确认事实。
+      </p>}
 
       {/* ==================================================================
           分析输入预览（阶段 4.2d 前置）
@@ -785,13 +844,15 @@ export default function ExtractionReview({
           id="analysis-input-heading"
           className="text-sm font-semibold text-slate-900 sm:text-base"
         >
-          分析输入预览（本地 fixture 演示）
+          {mode === 'demo' ? '已确认输入预览（合成示例）' : '已确认输入预览（本地整理）'}
         </h3>
 
         <p className="mt-2 text-xs leading-relaxed text-slate-500">
           这里只展示<strong className="font-semibold">已确认输入</strong>的整理结果，<strong className="font-semibold">不生成法律结论</strong>、
           <strong className="font-semibold">不发送网络请求</strong>。
-          内容来自上方固定样例与你当前的确认操作，既不是真实用户案件，也不是真实识别结果。
+          {mode === 'demo'
+            ? '内容来自合成示例与你当前的确认操作，不是真实交易或识别结果。'
+            : '内容来自你在上方填写并明确确认的字段，未确认草稿不会作为事实纳入。'}
         </p>
 
         {/* ---------- 就绪状态总览 ---------- */}
@@ -957,7 +1018,7 @@ export default function ExtractionReview({
             </ul>
             <p className="mt-1 text-xs leading-relaxed text-slate-500">
               这些只是<strong className="font-semibold">输入完整性提示</strong>：可选字段不参与就绪判定，也不构成阻塞。
-              本区域仍是本地 fixture 演示，不生成法律结论、不发送网络请求。
+              本区域只做本地整理，不生成法律结论、不发送网络请求。
             </p>
           </div>
         )}

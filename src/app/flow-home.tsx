@@ -1,6 +1,8 @@
 'use client';
 
 import type { MouseEvent as ReactMouseEvent } from 'react';
+import type { TransactionMode } from '@/lib/transaction-state';
+import TransactionActions from './transaction-actions';
 
 type StepKey = 'evidence' | 'fields' | 'context' | 'result';
 
@@ -40,9 +42,16 @@ const FLOW_NODES: FlowNode[] = [
 
 type FlowHomeProps = {
   onEnterStep: (key: StepKey, event: ReactMouseEvent<HTMLButtonElement>) => void;
+  mode: TransactionMode;
+  hasWork: boolean;
+  currentStep: StepKey;
+  onNewTransaction: () => void;
+  onTryDemo: () => void;
 };
 
-export default function FlowHome({ onEnterStep }: FlowHomeProps) {
+export default function FlowHome({
+  onEnterStep, mode, hasWork, currentStep, onNewTransaction, onTryDemo,
+}: FlowHomeProps) {
   return (
     <main className="flow-home-scene">
       <ShellBackground />
@@ -53,6 +62,26 @@ export default function FlowHome({ onEnterStep }: FlowHomeProps) {
         <p className="flow-home-intro">
           把消费材料整理成可核对的事实线索，帮助你更清楚地看见发生了什么。
         </p>
+        <div className="mt-5">
+          <TransactionActions
+            mode={mode}
+            onNewTransaction={onNewTransaction}
+            onTryDemo={onTryDemo}
+          />
+          {hasWork ? (
+            <button
+              type="button"
+              onClick={(event) => onEnterStep(currentStep, event)}
+              className="field-action-button mt-3 rounded-md bg-ocean-primary px-4 py-2 text-sm font-semibold text-white hover:bg-ocean-primary-hover"
+            >
+              继续整理
+            </button>
+          ) : (
+            <p className="mt-3 text-xs leading-relaxed text-slate-600">
+              默认整理自己的交易，字段从空白开始；可直接选择下面任一步。
+            </p>
+          )}
+        </div>
       </header>
 
       <nav aria-label="四步整理流程" className="flow-map">

@@ -44,16 +44,14 @@ import {
   AI_SUMMARY_USER_CONTEXT_KEYS,
   AI_SUMMARY_USER_CONTEXT_LABELS,
 } from '@/types/ai-summary';
-import type {
-  AISummaryConfirmedField,
-  AISummaryUserContextKey,
-} from '@/types/ai-summary';
+import type { AISummaryInput, AISummaryUserContextKey } from '@/types/ai-summary';
 import type { UserCaseContext } from '@/types/user-case';
 import { MERCHANT_RESPONSE_OPTIONS, RESOLUTION_OPTIONS } from '@/types/user-case';
 
 type AISummaryConfirmDialogProps = {
-  /** 将被发送的已确认凭证字段。 */
-  confirmedFields: AISummaryConfirmedField[];
+  /** 与实际请求/本地整理完全共用的派生输入。 */
+  input: AISummaryInput;
+  mode: 'remote' | 'local';
   /** 用户当前填写的完整陈述，用于展示可勾选的栏目。 */
   userContext: UserCaseContext;
   /** 用户已勾选要发送的陈述栏。 */
@@ -173,8 +171,94 @@ function isSelectable(
   return true;
 }
 
+/** 只展示实际白名单输入，不读取文件、材料标识或完整页面状态。 */
+function SummaryInputPreview({ input }: { input: AISummaryInput }) {
+  const contextEntries = AI_SUMMARY_USER_CONTEXT_KEYS.filter(
+    (key) => input.userContext[key] !== undefined,
+  );
+  return (
+    <div
+      data-testid="summary-input-preview"
+      className="mt-3 space-y-3 rounded-md border border-ocean-border bg-ocean-soft p-3 text-sm text-slate-700"
+    >
+      <p className="font-semibold text-ocean-deep">本次实际选用内容完整预览</p>
+      <div>
+        <p className="font-medium">已确认凭证字段</p>
+        {input.confirmedFields.length === 0 ? (
+          <p>（无）</p>
+        ) : (
+          <ul className="mt-1 space-y-1">
+            {input.confirmedFields.map((field) => (
+              <li key={field.key} className="break-words whitespace-pre-wrap">
+                {field.label}：{field.value}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div>
+        <p className="font-medium">本次勾选的陈述</p>
+        {contextEntries.length === 0 ? (
+          <p>（无）</p>
+        ) : (
+          <ul className="mt-1 space-y-1">
+            {contextEntries.map((key) => (
+              <li key={key} className="break-words whitespace-pre-wrap">
+                {AI_SUMMARY_USER_CONTEXT_LABELS[key]}：
+                {optionLabel(key, input.userContext[key] ?? '')}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div>
+        <p className="font-medium">派生时间线</p>
+        {input.timeline.length === 0 ? (
+          <p>（无）</p>
+        ) : (
+          <ul className="mt-1 space-y-1">
+            {input.timeline.map((item, index) => (
+              <li key={index} className="break-words whitespace-pre-wrap">
+                {item.label}：{item.value}（
+                {item.source === 'evidence' ? '凭证字段' : '用户填写'}，{item.status}）
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div>
+        <p className="font-medium">派生材料文字清单</p>
+        {input.materials.length === 0 ? (
+          <p>（无；未选用“证据材料情况”时不生成本次清单）</p>
+        ) : (
+          <ul className="mt-1 space-y-1">
+            {input.materials.map((item, index) => (
+              <li key={index} className="break-words whitespace-pre-wrap">
+                {item.label}：
+                {item.status === 'mentioned' ? '原文中提到' : '原文中未提到'}
+                （{item.note}）
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div>
+        <p className="font-medium">未选用的陈述栏目（只含栏目名称）</p>
+        <p>
+          {input.userSkippedKeys.length === 0
+            ? '（无）'
+            : input.userSkippedKeys
+                .map((key) => AI_SUMMARY_USER_CONTEXT_LABELS[key])
+                .join('、')}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export default function AISummaryConfirmDialog({
-  confirmedFields,
+  input,
+  mode,
   userContext,
   selectedKeys,
   onToggleKey,
@@ -183,30 +267,83 @@ export default function AISummaryConfirmDialog({
   loading,
 }: AISummaryConfirmDialogProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
 
-  // Escape 关闭：等同取消，不发送任何数据
+  // Escape 关闭：等同取消，不发送任何数据；Tab 只在弹窗内移动。
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape' && !loading) {
+        event.preventDefault();
+        event.stopPropagation();
         onCancel();
+        return;
+      }
+      if (event.key !== 'Tab' || dialogRef.current === null) return;
+      const dialog = dialogRef.current;
+      const focusable = Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), [tabindex="0"]',
+        ),
+      );
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (first === undefined || last === undefined) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const active = document.activeElement;
+      if (
+        (event.shiftKey && active === first) ||
+        !dialog.contains(active)
+      ) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
       }
     }
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
   }, [onCancel, loading]);
 
-  // 挂载即「打开」：把滚动区归零，并锁住背景滚动。
+  // 挂载即「打开」：把滚动区归零，锁住背景滚动并把焦点移入弹窗。
   // 卸载（取消 / Escape / 确认后关闭 / 父组件移除）时自动释放，恢复原滚动位置。
   useEffect(() => {
+    const previousFocus = document.activeElement;
+    const summarySection =
+      previousFocus instanceof HTMLElement ? previousFocus.closest('section') : null;
     if (scrollRef.current !== null) {
       scrollRef.current.scrollTop = 0;
     }
-    return lockPageScroll();
+    const unlock = lockPageScroll();
+    cancelRef.current?.focus({ preventScroll: true });
+    return () => {
+      unlock();
+      if (
+        previousFocus instanceof HTMLElement &&
+        previousFocus.isConnected &&
+        previousFocus.closest('[hidden]') === null
+      ) {
+        previousFocus.focus({ preventScroll: true });
+      } else if (
+        summarySection instanceof HTMLElement &&
+        summarySection.isConnected &&
+        summarySection.closest('[hidden]') === null
+      ) {
+        summarySection
+          .querySelector<HTMLElement>(
+            '[data-testid="summary-open-remote"], [data-testid="summary-open-local"]',
+          )
+          ?.focus({ preventScroll: true });
+      }
+    };
   }, []);
 
-  const selectedCount = AI_SUMMARY_USER_CONTEXT_KEYS.filter(
-    (key) => selectedKeys[key] === true,
-  ).length;
+  const selectedCount = Object.keys(input.userContext).length;
+  const local = mode === 'local';
 
   return (
     /* 遮罩：全屏覆盖；本身不响应点击关闭（当前实现也不支持遮罩关闭） */
@@ -214,7 +351,9 @@ export default function AISummaryConfirmDialog({
       {/* 视口盒：高度被 100dvh 约束，内边距已含移动端安全区 */}
       <div className="dialog-viewport flex items-center justify-center">
         <div
+          ref={dialogRef}
           role="dialog"
+          tabIndex={-1}
           aria-modal="true"
           aria-labelledby="ai-summary-confirm-heading"
           className="flex max-h-full w-full min-w-0 max-w-2xl flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl"
@@ -225,7 +364,7 @@ export default function AISummaryConfirmDialog({
               id="ai-summary-confirm-heading"
               className="text-base font-semibold break-words text-slate-900 sm:text-lg"
             >
-              确认将要发送的内容
+              {local ? '确认本地整理的内容' : '确认将要发送的内容'}
             </h3>
           </div>
 
@@ -235,46 +374,20 @@ export default function AISummaryConfirmDialog({
             className="dialog-scroll min-w-0 flex-1 px-4 py-3 sm:px-5"
           >
             <p className="text-sm leading-relaxed break-words text-slate-600">
-              点击「确认发送」后，下面列出的内容会被发送到
-              <strong className="font-semibold">官方 DeepSeek 接口</strong>
-              生成摘要。这一步<strong className="font-semibold">不会</strong>
-              修改你的原始输入。
+              {local
+                ? '点击“确认本地整理”后，只在本机整理下方完整预览中的内容，不发起网络请求。陈述仍由你逐项勾选。'
+                : '点击“确认发送”后，下方完整预览中的内容会发送到官方 DeepSeek 接口。取消不会发送任何数据。'}
+              整理不会修改你的原始输入。
             </p>
-
-            {/* ---------- 将发送：已确认凭证字段 ---------- */}
-            <div className="mt-4 rounded-md border border-slate-200 bg-slate-50 p-3">
-              <p className="text-sm font-semibold text-slate-900">
-                将发送的凭证字段（仅已确认）
-              </p>
-              {confirmedFields.length === 0 ? (
-                <p className="mt-1.5 text-sm text-slate-600">
-                  目前没有已确认的凭证字段，本次不会发送任何字段值。
-                </p>
-              ) : (
-                <ul className="mt-1.5 space-y-1">
-                  {confirmedFields.map((field) => (
-                    <li
-                      key={field.key}
-                      className="text-sm leading-relaxed break-words text-slate-700"
-                    >
-                      <span className="font-medium text-slate-900">
-                        {field.label}：
-                      </span>
-                      {field.value}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
 
             {/* ---------- 将发送：用户陈述（逐项勾选） ---------- */}
             <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 p-3">
               <p className="text-sm font-semibold text-slate-900">
-                用户陈述（请选择要发送的栏目）
+                用户陈述（请选择本次使用的栏目）
               </p>
               <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                默认<strong className="font-semibold">一项都不发送</strong>，
-                需要你自己勾选。已勾选 {selectedCount} 项。
+                首次默认<strong className="font-semibold">不选任何陈述</strong>，
+                之后沿用本交易的选择。已选用 {selectedCount} 项。
               </p>
 
               <ul className="mt-2 space-y-2">
@@ -298,6 +411,7 @@ export default function AISummaryConfirmDialog({
                           type="checkbox"
                           checked={checked && hasContent}
                           disabled={!hasContent || loading}
+                          data-testid={`summary-context-${key}`}
                           onChange={() => onToggleKey(key)}
                           className="mt-1 h-4 w-4 shrink-0 rounded border-slate-300 accent-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-700"
                         />
@@ -322,24 +436,28 @@ export default function AISummaryConfirmDialog({
               </ul>
             </div>
 
+            <SummaryInputPreview input={input} />
+
             {/* ---------- 不会发送 ---------- */}
             <div className="mt-3 rounded-md border border-slate-200 p-3">
               <p className="text-sm font-semibold text-slate-900">不会发送的内容</p>
               <ul className="mt-1.5 space-y-1 text-sm leading-relaxed break-words text-slate-600">
-                <li>· 订单号（本轮不支持发送）</li>
+                <li>· 结构化订单号字段（勾选的自由陈述仍按原文处理）</li>
                 <li>· 未确认或未填写的凭证字段</li>
                 <li>· 你没有勾选的用户陈述栏目</li>
-                <li>· 你选择的凭证文件本身（文件始终只留在浏览器内，不会上传）</li>
+                <li>· 你选择的凭证文件、文件名和本地材料标识</li>
               </ul>
             </div>
 
             {/* ---------- 隐私提示 ---------- */}
-            <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3">
-              <p className="text-sm font-semibold text-amber-900">请注意个人信息</p>
-              <p className="mt-1 text-sm leading-relaxed break-words text-amber-900">
-                {AI_SUMMARY_PRIVACY_NOTICE}
-              </p>
-            </div>
+            {!local ? (
+              <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3">
+                <p className="text-sm font-semibold text-amber-900">请注意个人信息</p>
+                <p className="mt-1 text-sm leading-relaxed break-words text-amber-900">
+                  {AI_SUMMARY_PRIVACY_NOTICE}
+                </p>
+              </div>
+            ) : null}
           </div>
 
           {/* ---------- 操作区：始终可见、可点 ---------- */}
@@ -347,14 +465,17 @@ export default function AISummaryConfirmDialog({
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
+                data-testid="summary-confirm"
                 onClick={onConfirm}
                 disabled={loading}
                 className="field-action-button rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-white hover:bg-primary-hover disabled:cursor-not-allowed disabled:bg-slate-400 disabled:hover:bg-slate-400"
               >
-                {loading ? '正在生成…' : '确认发送'}
+                {loading ? '正在生成…' : local ? '确认本地整理' : '确认发送'}
               </button>
               <button
+                ref={cancelRef}
                 type="button"
+                data-testid="summary-cancel"
                 onClick={onCancel}
                 disabled={loading}
                 className="field-action-button rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
@@ -363,7 +484,7 @@ export default function AISummaryConfirmDialog({
               </button>
             </div>
             <p className="mt-1.5 text-xs text-slate-500">
-              {loading ? '请求进行中，请勿关闭页面。' : '取消不会发送任何数据。'}
+              {local ? '本次仅本地整理；取消不会进行整理。' : '取消不会发送任何数据。'}
             </p>
           </div>
         </div>

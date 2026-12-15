@@ -1,15 +1,22 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AnimationEvent as ReactAnimationEvent,
+  Dispatch,
   MouseEvent as ReactMouseEvent,
+  SetStateAction,
 } from 'react';
 
-import { createInitialFields } from '@/lib/extraction-fixture';
+import {
+  changeTransactionMaterial,
+  createTransaction,
+  hasTransactionContent,
+  updateTransactionFields,
+  type TransactionMode,
+} from '@/lib/transaction-state';
 import type { ExtractedField } from '@/types/extraction';
 import type { UserCaseContext } from '@/types/user-case';
-import { EMPTY_USER_CASE_CONTEXT } from '@/types/user-case';
 
 import AISummarySection from './ai-summary-result';
 import EvidencePreview from './evidence-preview';
@@ -19,6 +26,8 @@ import FlowHome from './flow-home';
 import MaterialChecklist from './material-checklist';
 import MockExtractionPreview from './mock-extraction-preview';
 import OfflineAnalysisPreparation from './offline-analysis-preparation';
+import TransactionActions from './transaction-actions';
+import TransactionReplaceDialog from './transaction-replace-dialog';
 import UserCaseContextSection from './user-case-context';
 
 /** 视图状态：入口首页 vs 工作区 */
@@ -52,7 +61,7 @@ const STEPS: StepDefinition[] = [
   {
     key: 'fields',
     label: '字段核对',
-    hint: '逐字段核对并确认凭证信息；下方另附本地 mock 识别，仅用于演示数据流。',
+    hint: '对照本地凭证或凭记忆手动填写，注明依据后逐项确认；页面没有自动识别。',
   },
   {
     key: 'context',
@@ -130,8 +139,8 @@ function supportsCircleWipe(): boolean {
  *   · `MaterialChecklist` 的「已记录」勾选、`AISummarySection` 的摘要结果与
  *     确认勾选、`MockExtractionPreview` 的 mock 结果、`ExtractionReview` 的
  *     编辑草稿都是组件内 state，卸载即丢失。
- *   · 因此这里**不提升业务状态、不新建 Context、不引入路由或存储**，
- *     最小方案就是让面板一直挂载，靠 `hidden` 控制可见性。
+ *   · 同一笔交易的面板保持挂载，用 hidden 切步骤；新建交易确认后改变
+ *     工作区 key，隔离组件内草稿、勾选、文件、对话框和旧请求。
  *
  * `hidden` 属性对应 `display: none`：不可见时元素不参与布局、无法被 Tab 聚焦，
  * 也会从无障碍树中移除，因此不会出现「焦点跑进看不见的内容」。
@@ -146,37 +155,49 @@ export default function HomePage() {
    */
   const [view, setView] = useState<ViewMode>('home');
 
-  /**
-   * 页面级业务状态（阶段 5 前置：状态提升）。
-   *
-   * 这两份 state 原本各自留在子组件内部，外部看不到。提升到这里是为了让
-   * 同一层的后续消费者（如离线分析准备）能读到**真实**的当前状态，
-   * 而不必复制一份可能过期的副本。
-   *
-   * 说明：
-   *   · 这里持有的是**唯一一份**业务状态，子组件受控，不再自建副本；
-   *   · 4.2c 的 mock 识别结果仍完全留在 `MockExtractionPreview` 内部，
-   *     与本状态互不读写；
-   *   · 纯内存，不持久化、不发请求、不调用模型。
-   */
+  const [transaction, setTransaction] = useState(() => createTransaction('own', 1));
+  const localWorkRef = useRef(false);
+  const [pendingMode, setPendingMode] = useState<TransactionMode | null>(null);
+  const { fields, userContext, material, mode } = transaction;
+  const hasWork = hasTransactionContent(transaction) || localWorkRef.current;
+  // 组件内部草稿只需在离开/替换时检查。捕获阶段仅写 ref，不抢在受控
+  // 输入的 onChange 前重渲染；回到首页时 view 更新会读取最新标记。
+  const markLocalWork = useCallback(() => { localWorkRef.current = true; }, []);
 
-  /**
-   * 凭证字段（4.2a）。
-   *
-   * 初始值用 `createInitialFields()` 而非直接引用 `EVIDENCE_FIXTURE.fields`：
-   * 它每次返回与常量完全脱离的新数组与新对象，避免界面编辑污染共享样例。
-   */
-  const [fields, setFields] = useState<ExtractedField[]>(() => createInitialFields());
-
-  /** 用户事实陈述（4.2e）。初始为全部空白，与凭证字段完全独立。 */
-  const [userContext, setUserContext] =
-    useState<UserCaseContext>(EMPTY_USER_CASE_CONTEXT);
+  const setFields: Dispatch<SetStateAction<ExtractedField[]>> = useCallback((action) => {
+    setTransaction((previous) => updateTransactionFields(
+      previous, typeof action === 'function' ? action(previous.fields) : action,
+    ));
+  }, []);
+  const setUserContext: Dispatch<SetStateAction<UserCaseContext>> = useCallback((action) => {
+    setTransaction((previous) => ({
+      ...previous,
+      userContext: typeof action === 'function' ? action(previous.userContext) : action,
+    }));
+  }, []);
+  const onMaterialChange = useCallback((nextMaterial: typeof material) => {
+    setTransaction((previous) => changeTransactionMaterial(previous, nextMaterial));
+  }, []);
 
   /**
    * 当前步骤：纯 UI 状态，不进入 URL、不写存储。
    * 刷新回到第一步，与既有的「刷新即清空」行为一致。
    */
   const [step, setStep] = useState<StepKey>('evidence');
+
+  const replaceTransaction = (nextMode: TransactionMode) => {
+    setTransaction((previous) => createTransaction(nextMode, previous.id + 1));
+    localWorkRef.current = false;
+    setPendingMode(null);
+    setWipeActive(false);
+    setStep(nextMode === 'demo' ? 'fields' : 'evidence');
+    setView('workspace');
+  };
+  const requestTransaction = (nextMode: TransactionMode) => {
+    if (hasTransactionContent(transaction) || localWorkRef.current) setPendingMode(nextMode);
+    else replaceTransaction(nextMode);
+  };
+  const cancelReplacement = useCallback(() => setPendingMode(null), []);
 
   const activeIndex = STEPS.findIndex((item) => item.key === step);
   const activeStep = STEPS[activeIndex] ?? STEPS[0];
@@ -411,7 +432,14 @@ export default function HomePage() {
     <div className="app-shell min-h-screen">
       <div className="mx-auto w-full max-w-6xl min-w-0 px-3 py-4 sm:px-6 sm:py-8 lg:px-8 lg:py-10">
         <div hidden={view !== 'home'}>
-          <FlowHome onEnterStep={enterWorkspace} />
+          <FlowHome
+            onEnterStep={enterWorkspace}
+            mode={mode}
+            hasWork={hasWork}
+            currentStep={step}
+            onNewTransaction={() => requestTransaction('own')}
+            onTryDemo={() => requestTransaction('demo')}
+          />
         </div>
         <div hidden={view !== 'workspace'} className="workspace-view">
           <div className="workspace-topbar">
@@ -439,6 +467,14 @@ export default function HomePage() {
             <span className="workspace-escape-hint" aria-hidden="true">
               Esc 返回入口
             </span>
+          </div>
+
+          <div className="mt-4">
+            <TransactionActions
+              mode={mode}
+              onNewTransaction={() => requestTransaction('own')}
+              onTryDemo={() => requestTransaction('demo')}
+            />
           </div>
 
           <header className="workspace-heading">
@@ -538,14 +574,17 @@ export default function HomePage() {
           · 材料清单的「已记录」勾选；
           · AI 摘要结果与确认勾选；
           · 本地 mock 识别的结果。
-        刷新页面后的行为与改动前完全一致（全部回到初始状态）。
+         刷新后从空白本人交易开始；确认新建/切模式时按交易 key 重建。
 
         工作区本身只是一层容器：接近白色的表面 + 低饱和浅蓝边界，
         用来承托内部各区块原有的白色卡片，形成「页面浅底 → 工作区 → 区块」
-        三层关系。它不包裹状态、不改变任何组件的挂载方式。
+         三层关系。同笔交易保持组件挂载，交易更换时隔离局部状态。
       */}
       <div
+        key={transaction.id}
         ref={workspaceRef}
+        onInputCapture={markLocalWork}
+        onChangeCapture={markLocalWork}
         className="workspace-shell relative mt-4 rounded-2xl border p-3 sm:p-5"
       >
         {/*
@@ -567,12 +606,17 @@ export default function HomePage() {
 
         {/* 第 1 步：凭证 */}
         <div data-step-panel="evidence" hidden={step !== 'evidence'}>
-          <EvidencePreview />
+          <EvidencePreview onMaterialChange={onMaterialChange} demoMode={mode === 'demo'} />
         </div>
 
         {/* 第 2 步：字段核对（含本地 mock 演示） */}
         <div data-step-panel="fields" hidden={step !== 'fields'}>
-          <ExtractionReview fields={fields} onFieldsChange={setFields} />
+          <ExtractionReview
+            fields={fields}
+            onFieldsChange={setFields}
+            mode={mode}
+            material={material}
+          />
 
           {/*
             ---------- 阶段 4.2c-2：本地 mock 识别 ----------
@@ -582,7 +626,7 @@ export default function HomePage() {
               · 只请求本机相对路径 /api/extract，未调用任何模型。
             它保留在原位，是因为这是**测试/演示数据流**的能力，不是真实识别。
           */}
-          <MockExtractionPreview />
+          {mode === 'demo' ? <MockExtractionPreview /> : null}
         </div>
 
         {/* 第 3 步：事实陈述 */}
@@ -611,7 +655,11 @@ export default function HomePage() {
               · 用户陈述不进入 AnalysisInputResult，也不混入凭证字段的 blockers；
               · 拿不到 4.2c 的 mock 结果，因此 mock 不参与任何计算。
           */}
-          <OfflineAnalysisPreparation fields={fields} userContext={userContext} />
+          <OfflineAnalysisPreparation
+            fields={fields}
+            userContext={userContext}
+            onReviewFields={() => setStep('fields')}
+          />
 
           {/*
             ---------- 阶段 6：事实时间线（本地整理） ----------
@@ -637,7 +685,12 @@ export default function HomePage() {
               · 结果只存在该组件 state，刷新即清空，不做持久化；
               · 输出仅用于信息整理，不作法律判断，也不代替用户确认任何字段。
           */}
-          <AISummarySection fields={fields} userContext={userContext} />
+          <AISummarySection
+            fields={fields}
+            userContext={userContext}
+            evidenceVersion={`${transaction.id}:${transaction.evidenceVersion}`}
+            onActivity={markLocalWork}
+          />
         </div>
       </div>
 
@@ -674,7 +727,7 @@ export default function HomePage() {
       <footer className="workspace-footer mt-8 border-t pt-5 text-xs leading-relaxed">
         <p>
           当前没有凭证图片的真实模型识别、数据库、法规检索或材料生成功能；凭证文件仅在你的浏览器内预览。
-          「本地 mock 识别」只请求本机占位接口，用于验证数据流，不会向任何外部服务发送数据。
+          示例模式中的「本地 mock 识别」只请求本机占位接口，结果不进入本人交易。
         </p>
         <p className="mt-2">
           「AI 事实整理摘要」只在你于确认界面点击「确认发送」之后，才把确认过的少量文本经本机服务端接口
@@ -684,6 +737,13 @@ export default function HomePage() {
       </footer>
         </div>
       </div>
+      {pendingMode !== null ? (
+        <TransactionReplaceDialog
+          mode={pendingMode}
+          onCancel={cancelReplacement}
+          onConfirm={() => replaceTransaction(pendingMode)}
+        />
+      ) : null}
     </div>
   );
 }

@@ -1,13 +1,14 @@
 'use client';
 
 import { useMemo } from 'react';
+import { formatFieldBasis } from '@/lib/field-provenance';
 
 import {
   generateAnalysisInput,
   type AnalysisBlocker,
   type BlockingReason,
 } from '@/lib/analysis-input';
-import { SOURCE_LABELS, type ExtractedField } from '@/types/extraction';
+import type { ExtractedField } from '@/types/extraction';
 import {
   MERCHANT_RESPONSE_OPTIONS,
   RESOLUTION_OPTIONS,
@@ -41,6 +42,7 @@ type OfflineAnalysisPreparationProps = {
   fields: ExtractedField[];
   /** 用户事实陈述（4.2e，页面唯一一份）。 */
   userContext: UserCaseContext;
+  onReviewFields: () => void;
 };
 
 /** 区块标题样式。与页面其他区块保持一致。 */
@@ -240,6 +242,7 @@ function BlockerLine({ blocker }: { blocker: AnalysisBlocker }) {
 export default function OfflineAnalysisPreparation({
   fields,
   userContext,
+  onReviewFields,
 }: OfflineAnalysisPreparationProps) {
   /**
    * 凭证输入。**由 props 的 `fields` 派生**，因此字段一改就重算，
@@ -313,6 +316,9 @@ export default function OfflineAnalysisPreparation({
 
   const hasConfirmedFields = analysisInput.confirmedFields.length > 0;
   const hasUserCaseContent = userCaseRows.some((row) => row.value !== null);
+  const pendingAmount = analysisInput.unresolved.find(
+    (field) => field.key === 'amount' && field.value !== null && field.value.trim() !== '',
+  );
 
   return (
     <section
@@ -358,11 +364,30 @@ export default function OfflineAnalysisPreparation({
         </p>
       </div>
 
+      {pendingAmount ? (
+        <div data-testid="pending-amount" className="mt-6 rounded-lg border border-amber-300 bg-amber-50 p-3">
+          <h3 className={BLOCK_HEADING_CLASS}>待核对金额</h3>
+          <p className="mt-2 text-base font-semibold text-amber-900">
+            金额：{pendingAmount.value}
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-amber-900">
+            {formatFieldBasis(pendingAmount)}。此值仍是草稿，不进入已确认事实或 AI 事实输入。
+          </p>
+          <button
+            type="button"
+            onClick={onReviewFields}
+            className="field-action-button mt-3 rounded-md border border-ocean-border bg-white px-3 py-2 text-sm font-medium text-ocean-deep hover:bg-ocean-soft"
+          >
+            回到字段核对
+          </button>
+        </div>
+      ) : null}
+
       {/* ---------- 1. 已确认凭证信息 ---------- */}
-      <div className="mt-6">
+      <div data-testid="confirmed-facts" className="mt-6">
         <h3 className={BLOCK_HEADING_CLASS}>已确认凭证信息</h3>
         <p className={BLOCK_NOTE_CLASS}>
-          来自上方「识别结果核对」中你已确认的凭证字段，不是模型识别结果，也不代表事实已被独立验证。
+          来自「字段核对」中你已确认的信息；手工录入、填写依据与确认状态分别标注，不代表事实已被独立验证。
         </p>
 
         {hasConfirmedFields ? (
@@ -372,7 +397,7 @@ export default function OfflineAnalysisPreparation({
                 <span className={ROW_LABEL_CLASS}>{field.label}</span>
                 <span className={ROW_VALUE_CLASS}>{field.value}</span>
                 <span className="text-xs text-slate-500">
-                  来源：{SOURCE_LABELS[field.source]}
+                  依据：{formatFieldBasis(field)}
                 </span>
               </li>
             ))}

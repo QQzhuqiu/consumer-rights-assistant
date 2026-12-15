@@ -110,7 +110,7 @@ export default function FactTimeline({ fields, userContext }: FactTimelineProps)
       )}
 
       <p className="mt-3 text-xs leading-relaxed text-slate-500">
-        「凭证字段」来自识别结果核对区中<strong className="font-semibold">已确认</strong>的字段；
+        「凭证字段」来自字段核对区中<strong className="font-semibold">已确认</strong>的字段；
         「用户填写」是你自己在事实陈述里写下的原文，两者不会混为一谈。
       </p>
     </section>

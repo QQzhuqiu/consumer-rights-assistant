@@ -1,8 +1,10 @@
 import { FIELD_LABELS } from '@/types/extraction';
+import { canConfirmField } from '@/lib/field-provenance';
 import type {
   ExtractedField,
   ExtractionFieldKey,
   FieldSource,
+  FieldBasis,
 } from '@/types/extraction';
 
 /**
@@ -58,6 +60,7 @@ export type AnalysisInputField = {
   value: string;
   /** 数据来源（fixture / mock / model / user / unconfirmed），原样保留。 */
   source: FieldSource;
+  basis?: FieldBasis;
   confirmed: true;
   note?: string;
 };
@@ -67,6 +70,7 @@ export type ConfirmedUnknownField = {
   key: ExtractionFieldKey;
   label: string;
   source: FieldSource;
+  basis?: FieldBasis;
   confirmed: true;
   note?: string;
 };
@@ -81,6 +85,7 @@ export type UnresolvedField = {
   /** 当前值；未确认字段可能本来就有值（来自样例或用户填写），但不能当作事实。 */
   value: string | null;
   source: FieldSource;
+  basis?: FieldBasis;
   confirmed: boolean;
   reason: UnresolvedReason;
 };
@@ -157,7 +162,7 @@ export function generateAnalysisInput(
   const unresolved: UnresolvedField[] = [];
 
   for (const field of fields) {
-    if (field.confirmed) {
+    if (field.confirmed && canConfirmField(field)) {
       if (field.value === null) {
         // 已确认的未知：与「未确认」明确区分
         const entry: ConfirmedUnknownField = {
@@ -167,6 +172,7 @@ export function generateAnalysisInput(
           confirmed: true,
         };
         if (field.note !== undefined) entry.note = field.note;
+        if (field.basis !== undefined) entry.basis = field.basis;
         confirmedUnknown.push(entry);
         continue;
       }
@@ -181,6 +187,7 @@ export function generateAnalysisInput(
           confirmed: true,
         };
         if (field.note !== undefined) entry.note = field.note;
+        if (field.basis !== undefined) entry.basis = field.basis;
         confirmedFields.push(entry);
         continue;
       }
@@ -191,6 +198,7 @@ export function generateAnalysisInput(
         label: field.label,
         value: field.value,
         source: field.source,
+        ...(field.basis === undefined ? {} : { basis: field.basis }),
         confirmed: true,
         reason: 'EMPTY_VALUE',
       });
@@ -203,6 +211,7 @@ export function generateAnalysisInput(
       label: field.label,
       value: field.value,
       source: field.source,
+      ...(field.basis === undefined ? {} : { basis: field.basis }),
       confirmed: false,
       reason: 'NOT_CONFIRMED',
     });
@@ -219,7 +228,7 @@ export function generateAnalysisInput(
       continue;
     }
 
-    if (!field.confirmed) {
+    if (!field.confirmed || !canConfirmField(field)) {
       // 未确认时，即使有值也阻塞
       blockers.push({ key, label, reason: 'NOT_CONFIRMED', source: field.source });
       continue;

@@ -36,6 +36,19 @@ export type ExtractionFieldKey =
 /** 整体识别状态。 */
 export type ExtractionStatus = 'success' | 'partial' | 'failed';
 
+/** 文件内容仍留在预览组件；业务层只保存本地引用。 */
+export type LocalMaterial = { id: string; name: string };
+
+/** 录入方式由 source 表达，basis 单独记录手填内容的依据。 */
+export type FieldBasis =
+  | { kind: 'memory' }
+  | {
+      kind: 'material';
+      materialId: string;
+      materialName: string;
+      status: 'current' | 'replaced' | 'removed';
+    };
+
 /** 单个字段。 */
 export type ExtractedField = {
   /** 字段标识 */
@@ -52,6 +65,8 @@ export type ExtractedField = {
   note?: string;
   /** 用户是否已确认（含「确认该字段未知」） */
   confirmed: boolean;
+  /** 仅本地展示；不随 AI 请求发送文件名或材料标识。 */
+  basis?: FieldBasis;
 };
 
 /** 一次识别结果的完整结构。 */
@@ -80,7 +95,7 @@ export const SOURCE_LABELS: Record<FieldSource, string> = {
   fixture: '固定样例数据',
   mock: 'mock 测试数据（未调用模型）',
   model: '模型识别结果',
-  user: '用户修改',
+  user: '用户手动填写',
   unconfirmed: '来源未定',
 };
 
