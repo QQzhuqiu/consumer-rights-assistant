@@ -10,7 +10,7 @@ npm run typecheck
 git diff --check
 ```
 
-测试涵盖交易隔离、材料依据与确认、摘要输入和过期请求；实际通过数量以命令输出为准。
+测试涵盖交易隔离、材料依据与确认、实付核对、事实单取值、摘要输入和过期请求。实际通过数量以命令输出为准。
 这些测试不读取配置、不启动服务、不调用外部模型。
 
 浏览器验收单独执行，复用已安装的 Playwright 或 playwright-core 与 Chromium：
@@ -63,3 +63,31 @@ node tests/browser-round3.mjs --multi-identity
 这验证实际页面读取、保存和定位范围的行为，不表示人工拖动鼠标或键盘选区已验收；
 文件选择同样由自动化设置合成文件。错误尝试的独立证据按原状态保留，不写成产品通过结论。
 通过结论只适用于实际执行的浏览器、窗口尺寸和路径，不代表未运行的跨浏览器或真实模型验收。
+
+## 第四轮 · 事实单导出
+
+在项目根目录执行 `npm test -- tests/fact-sheet.test.ts` 可单独检查导出字段。浏览器测试需要上述 Playwright 和 Chromium 环境。在一个终端执行 `npm run build`，成功后执行 `npm start -- --hostname 127.0.0.1 --port 3104`。应用启动后在第二个终端执行以下命令。
+
+```powershell
+$env:PZ_BROWSER_BASE_URL='http://127.0.0.1:3104'
+$env:PZ_BROWSER_ARTIFACT_DIR="$PWD/tests/artifacts/round4/recheck/export"
+node tests/browser-round4.mjs
+$env:PZ_BROWSER_ARTIFACT_DIR="$PWD/tests/artifacts/round4/recheck/old-main"
+node tests/browser-acceptance.mjs
+$env:PZ_BROWSER_ARTIFACT_DIR="$PWD/tests/artifacts/round4/recheck/old-targeted"
+node tests/browser-acceptance.mjs --targeted
+$env:PZ_BROWSER_ARTIFACT_DIR="$PWD/tests/artifacts/round4/recheck/multi"
+node tests/browser-round3.mjs --multi
+$env:PZ_BROWSER_ARTIFACT_DIR="$PWD/tests/artifacts/round4/recheck/phase1"
+node tests/browser-round3.mjs --phase1
+```
+
+第四轮脚本使用合成数据，拦截外部请求和本机 API 请求。如有这两类请求，测试会失败。八组流程覆盖空白与示例、换证和字段编辑、冲突到撤回、窄屏与本人回忆、切换订单和编辑材料、保存旧商品草稿后换单、仅回忆保存及结果页之外的快捷键打印范围。冲突流程包含先确认 289，再改选 299 或只改理由，未经确认时预览和导出均禁用，恢复后重新可用。脚本会实际下载 TXT，比较预览、文件和打印视图中的文字与数字，另检查金额、来源和禁止带出的内容。
+
+输出目录包含 `browser-round4.json`、各次下载的 TXT，以及 `deferred`、`selected`、`mobile` 三个场景的截图和 A4 PDF。再次运行时更换输出目录即可保留上一轮记录。脚本会记录 `window.print()` 调用，用 Chromium 打印样式和 PDF 渲染检查单据，未操作系统打印对话框或实体打印机。
+
+2026 年 12 月 15 日接手后的实测：82 项逻辑测试通过，类型检查和重新生产构建成功。第四轮八组浏览器测试通过，共核对 18 次实际 TXT 下载及对应打印内容。三份新 A4 PDF 共三页，经 PyMuPDF 提取文字、渲染并逐页检查。原有 `browser-acceptance.mjs` 主 5 组与补充 1 组、`browser-round3.mjs --multi` 9 项和 `--phase1` 9 项回归通过。新记录在 `tests/artifacts/round4/takeover-20261215/`，旧 `round4/final` 没有覆盖。`browser-round3.mjs` 允许在 round3/round4 的独立子目录输出。
+
+接手基线五组及 16 次下载先复跑通过；独立新增的打印范围检查在修复前失败，详情保留于 `review-before-fix/browser-round4.json`。CSS 修复后完整八组通过。以上均为项目内自动测试与视觉检查，没有操作系统打印对话框、实体打印机或其他浏览器验收。
+
+2026 年 12 月 16 日交付复测保持相同实现：82 项逻辑测试、类型检查、生产构建及第四轮八组流程、18 次下载通过，记录在 `tests/artifacts/round4/closeout-20261216/`。另由项目工作区用 Chromium 自动执行独立出题的三道题，只读题面。原题商家依据步骤因仅有文本而不可用，保留原始观察；追加本地合成图片的补测另存 10 份 TXT，覆盖商家确认、编辑取消、撤回文本归属、同额换单、搁置与换版。补测条件和原题结果分别记录，不把原题标为全通过；内部题面与整批产物不随源码发布。
