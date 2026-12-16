@@ -36,9 +36,11 @@ function formatFileSize(bytes: number): string {
 
 export default function EvidencePreview({
   onMaterialChange,
+  onCheckingChange,
   demoMode = false,
 }: {
   onMaterialChange: (material: LocalMaterial | null) => void;
+  onCheckingChange: (checking: boolean) => void;
   demoMode?: boolean;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -49,6 +51,7 @@ export default function EvidencePreview({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  useEffect(() => { onCheckingChange(checking); }, [checking, onCheckingChange]);
   /** PDF 内嵌预览失败时置为 true，改用文本占位 */
   const [pdfEmbedFailed, setPdfEmbedFailed] = useState(false);
 

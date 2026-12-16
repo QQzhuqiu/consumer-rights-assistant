@@ -21,6 +21,7 @@ import {
   SOURCE_LABELS,
   STATUS_LABELS,
   type ExtractedField,
+  type ExtractionFieldKey,
   type FieldConfidence,
   type FieldBasis,
   type LocalMaterial,
@@ -170,6 +171,10 @@ type ExtractionReviewProps = {
   material: LocalMaterial | null;
   /** 多凭证核对已指定当前订单时，金额由唯一实付结论派生。 */
   amountManaged?: boolean;
+  orderReviewKeys: ExtractionFieldKey[];
+  orderIdConflict: boolean;
+  onReviewOrderField: (key: ExtractionFieldKey) => void;
+  onEditingChange: (editing: boolean) => void;
 };
 
 export default function ExtractionReview({
@@ -178,6 +183,10 @@ export default function ExtractionReview({
   mode,
   material,
   amountManaged = false,
+  orderReviewKeys,
+  orderIdConflict,
+  onReviewOrderField,
+  onEditingChange,
 }: ExtractionReviewProps) {
   const meta = getFixtureMeta();
 
@@ -189,6 +198,7 @@ export default function ExtractionReview({
    */
   /** 当前处于编辑态的字段 key；同一时间只编辑一个字段。 */
   const [editingKey, setEditingKey] = useState<string | null>(null);
+  useEffect(() => { onEditingChange(editingKey !== null); }, [editingKey, onEditingChange]);
   /** 编辑态下的草稿文本。取消编辑时直接丢弃，不影响字段状态。 */
   const [draftValue, setDraftValue] = useState('');
   // undefined 表示保留原依据；材料选择保存当时的 id，不能随新文件自动换绑。
@@ -312,13 +322,14 @@ export default function ExtractionReview({
   const handleConfirm = useCallback(
     (field: ExtractedField) => {
       if (amountManaged && field.key === 'amount') return;
-      if (!canConfirmField(field)) return;
-      updateField(field.key, field.source === 'unconfirmed' && field.value === null
+      if (!canConfirmField(field) || (orderIdConflict && field.key === 'orderId')) return;
+      if (orderReviewKeys.includes(field.key)) onReviewOrderField(field.key);
+      else updateField(field.key, field.source === 'unconfirmed' && field.value === null
         ? { confirmed: true, source: 'user', basis: { kind: 'memory' } }
         : { confirmed: true });
       requestFocus({ kind: 'confirm', key: field.key });
     },
-    [amountManaged, requestFocus, updateField],
+    [amountManaged, orderIdConflict, orderReviewKeys, onReviewOrderField, requestFocus, updateField],
   );
 
   /** 撤销确认。焦点回到该字段当前的确认按钮。 */
@@ -484,11 +495,15 @@ export default function ExtractionReview({
    * 全部确认：跳过旧依据草稿；首次明确确认未知时记录为用户陈述。
    * 按钮随后变为 disabled，因此焦点移到确认进度，不停留在不可用的按钮上。
    */
+  const batchEligible = useCallback((field: ExtractedField) =>
+    !(amountManaged && field.key === 'amount') &&
+    !(orderIdConflict && field.key === 'orderId') &&
+    !orderReviewKeys.includes(field.key) && !field.confirmed && canConfirmField(field),
+  [amountManaged, orderIdConflict, orderReviewKeys]);
   const handleConfirmAll = useCallback(() => {
     if (editingKey !== null) return;
     onFieldsChange((previous) => previous.map((field) => {
-      if (amountManaged && field.key === 'amount') return field;
-      if (!canConfirmField(field)) return field;
+      if (!batchEligible(field)) return field;
       return {
         ...field,
         confirmed: true,
@@ -500,7 +515,7 @@ export default function ExtractionReview({
     setEditingKey(null);
     setDraftValue('');
     requestFocus({ kind: 'progress' });
-  }, [amountManaged, editingKey, requestFocus, onFieldsChange]);
+  }, [batchEligible, editingKey, requestFocus, onFieldsChange]);
 
   /**
    * 重置为样例：取全新副本，全部回到 source 'fixture'、confirmed false 与原始值。
@@ -515,8 +530,7 @@ export default function ExtractionReview({
 
   const confirmedCount = fields.filter((field) => field.confirmed).length;
   const allConfirmed = confirmedCount === fields.length;
-  const hasConfirmable = fields.some((field) =>
-    !(amountManaged && field.key === 'amount') && !field.confirmed && canConfirmField(field));
+  const hasConfirmable = fields.some(batchEligible);
 
   return (
     <section
@@ -620,6 +634,7 @@ export default function ExtractionReview({
           const isUnknownValue = field.value === null;
           const showRestore = mode === 'demo' && canRestoreSample(field);
           const invalidBasis = !canConfirmField(field);
+          const differentOrder = field.key === 'orderId' && orderIdConflict;
 
           return (
             <li
@@ -672,6 +687,15 @@ export default function ExtractionReview({
                   <p data-testid={`field-basis-${field.key}`} className={`mt-2 text-xs leading-relaxed ${invalidBasis ? 'text-amber-800' : 'text-slate-600'}`}>
                     {formatFieldBasis(field)}
                   </p>
+                  {differentOrder ? (
+                    <p className="mt-1 text-xs leading-relaxed text-amber-800">
+                      手填订单号与当前订单不一致，请修改或清空后再核对。
+                    </p>
+                  ) : orderReviewKeys.includes(field.key) && (
+                    <p className="mt-1 text-xs leading-relaxed text-amber-800">
+                      当前订单已更换。请对照新订单逐项确认，批量操作会跳过此项。
+                    </p>
+                  )}
                   {invalidBasis && (
                     <p className="mt-1 text-xs leading-relaxed text-amber-800">
                       保留原值供你重新核对。新凭证尚未支持该字段，重新选择依据后才能确认。
@@ -787,7 +811,7 @@ export default function ExtractionReview({
                       }}
                       onClick={() => handleConfirm(field)}
                       data-testid={`field-confirm-${field.key}`}
-                      disabled={invalidBasis}
+                      disabled={invalidBasis || differentOrder}
                       /* 值为 null 时按钮必须明确表达「确认该字段未知」 */
                       className="field-action-button rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:bg-slate-400"
                     >

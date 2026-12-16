@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { comparePaymentReview, formatCents } from '@/lib/payment-review';
 import {
   AMOUNT_MEANING_LABELS,
@@ -36,19 +36,24 @@ export default function PaymentReview({
   state,
   onAction,
   onLocate,
+  onEditingChange,
   showChoices = true,
 }: {
   state: PaymentReviewState;
   onAction: (action: PaymentAction) => void;
   onLocate: (ref: CandidateRef) => void;
+  onEditingChange: (editing: boolean) => void;
   showChoices?: boolean;
 }) {
   const comparison = comparePaymentReview(state);
-  const [choice, setChoice] = useState<CandidateRef | null>(null);
-  const [reason, setReason] = useState('');
-  const selected = comparison.totals.find((candidate) => sameCandidate(choice, candidate.ref));
   const decision = state.decision;
   const confirmed = decision?.status === 'confirmed';
+  const [choice, setChoice] = useState<CandidateRef | null>(confirmed ? decision.candidateRef : null);
+  const [reason, setReason] = useState(confirmed ? decision.reason : '');
+  const selected = comparison.totals.find((candidate) => sameCandidate(choice, candidate.ref));
+  // 初次选择前没有旧实付可误导出，其他已确认项仍能单独保存。
+  const editing = confirmed && (!sameCandidate(choice, decision.candidateRef) || reason.trim() !== decision.reason);
+  useEffect(() => { onEditingChange(editing); }, [editing, onEditingChange]);
   const headingId = showChoices ? 'payment-review-heading' : 'payment-result-heading';
   return (
     <section aria-labelledby={headingId} className="mt-8 rounded-lg border border-ocean-border bg-white p-4 sm:p-5">
@@ -102,8 +107,13 @@ export default function PaymentReview({
           <textarea id="payment-reason" data-testid="payment-reason" value={reason} maxLength={600} onChange={(event) => setReason(event.target.value)} className="mt-1 min-h-24 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus-visible:outline-2 focus-visible:outline-ocean-primary" placeholder="写明你对照了哪些记录，以及为什么采信这一金额。" />
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="submit" data-testid="payment-confirm" disabled={!selected || !reason.trim() || comparison.blockingGaps.length > 0} className="field-action-button rounded-md bg-ocean-primary px-3 py-2 text-sm font-medium text-white hover:bg-ocean-primary-hover disabled:cursor-not-allowed disabled:opacity-45">我已核对，确认所选实付与依据</button>
+            {editing && <button type="button" data-testid="payment-restore" className={BUTTON} onClick={() => {
+              setChoice(decision.candidateRef);
+              setReason(decision.reason);
+            }}>恢复已确认的实付与理由</button>}
             {comparison.conflict && <button type="button" data-testid="payment-defer" className={BUTTON} onClick={() => onAction({ type: 'defer-conflict' })}>暂不处理，保留待核对</button>}
           </div>
+          {editing && <p role="status" className="mt-2 text-sm text-amber-900">实付选择或理由已修改。请重新确认或恢复原选择，再保存事实单。</p>}
           <p className="mt-2 text-xs leading-relaxed text-slate-500">点选候选只是选择草稿。只有明确确认后才进入事实；依据变化后需要重新核对。批量确认不能处理这里的冲突。</p>
         </>}
       </form>

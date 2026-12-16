@@ -5,15 +5,17 @@ import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { group5, independent, refund, independentRefund } from './round3-payment-fixtures.mjs';
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url));
 const artifacts = resolve(process.env.PZ_BROWSER_ARTIFACT_DIR ??
   join(projectRoot, 'tests', 'artifacts', 'round3'));
-assert.ok(artifacts.startsWith(join(projectRoot, 'tests', 'artifacts', 'round3')),
-  'Third-round evidence must stay under tests/artifacts/round3.');
+assert.ok(['round3', 'round4'].some((round) => {
+  const root = join(projectRoot, 'tests', 'artifacts', round);
+  return artifacts === root || artifacts.startsWith(root + sep);
+}), 'Regression evidence must stay under tests/artifacts/round3 or round4.');
 const before = process.argv.includes('--phase1-before');
 const identityOnly = process.argv.includes('--multi-identity');
 const manualOnly = process.argv.includes('--multi-manual') || identityOnly;

@@ -1,0 +1,135 @@
+.sheet-export {
+  border: 1px solid var(--color-ocean-border);
+  border-radius: .75rem;
+  padding: clamp(.875rem, 2vw, 1.5rem);
+  color: var(--color-ocean-deep);
+  overflow-wrap: anywhere;
+}
+
+.sheet-tools, .sheet-actions, .sheet-document > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  flex-wrap: wrap;
+}
+
+.sheet-tools h2 { font-size: 1.125rem; font-weight: 700; }
+.sheet-tools p, .sheet-note, .sheet-feedback {
+  margin-top: .35rem;
+  color: var(--color-slate-600);
+  font-size: .8125rem;
+  line-height: 1.75;
+}
+
+.sheet-actions { justify-content: flex-start; gap: .5rem; }
+.sheet-actions button {
+  padding: .625rem 1rem;
+  font-size: .875rem;
+  font-weight: 600;
+  background: white;
+  color: var(--color-ocean-deep);
+  border: 1px solid var(--color-ocean-border);
+  border-radius: .5rem;
+}
+.sheet-actions button:hover:enabled { background: var(--color-ocean-soft); }
+.sheet-actions .sheet-primary { background: var(--color-ocean-primary); border-color: transparent; color: white; }
+.sheet-actions .sheet-primary:hover:enabled { background: var(--color-ocean-primary-hover); }
+.sheet-actions button:disabled { opacity: .5; cursor: not-allowed; }
+.sheet-export button:focus-visible { outline: 2px solid var(--color-ocean-primary); outline-offset: 3px; }
+.sheet-empty {
+  margin-top: 1rem;
+  border-top: 1px solid var(--color-slate-200);
+  padding-top: 1rem;
+  line-height: 1.8;
+  font-size: .875rem;
+}
+.sheet-empty button { margin-top: .35rem; font-weight: 600; text-decoration: underline; text-underline-offset: .25rem; }
+.sheet-note { margin-top: 1rem; }
+.sheet-feedback { color: var(--color-ocean-primary-hover); font-weight: 600; }
+.sheet-feedback:empty { margin: 0; }
+
+.sheet-document {
+  margin: 1.25rem auto 0;
+  background: white;
+  border: 1px solid var(--color-slate-200);
+  box-shadow: 0 4px 14px rgb(11 36 66 / .05);
+  padding: clamp(1rem, 4vw, 2.5rem);
+  color: var(--color-slate-800);
+  font-size: .9375rem;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.sheet-document > header {
+  align-items: flex-end;
+  padding-bottom: 1rem;
+  border-bottom: 2px solid var(--color-ocean-deep);
+}
+.sheet-document header p, .sheet-document footer, .sheet-row dd span {
+  display: block;
+  font-size: .8125rem;
+  color: var(--color-slate-600);
+  font-weight: 400;
+}
+.sheet-document header div p {
+  color: var(--color-ocean-primary-hover);
+  font-weight: 700;
+  letter-spacing: .18em;
+}
+.sheet-document h3 { font-size: clamp(1.25rem, 3vw, 1.625rem); font-weight: 700; color: var(--color-ocean-deep); }
+.sheet-document h4 {
+  font-weight: 700;
+  margin: 1.25rem 0 .5rem;
+  color: var(--color-ocean-primary-hover);
+}
+.sheet-row {
+  display: grid;
+  grid-template-columns: minmax(7rem, 22%) 1fr;
+  gap: .75rem;
+  padding: .625rem 0;
+  border-top: 1px solid var(--color-slate-200);
+}
+.sheet-row dt { color: var(--color-slate-600); }
+.sheet-row dd { min-width: 0; font-weight: 600; }
+.sheet-row .sheet-amount { font-variant-numeric: tabular-nums; font-size: 1.125em; }
+.sheet-document ul { list-style: disc; padding-left: 1.25rem; }
+.sheet-document li + li { margin-top: .25rem; }
+.sheet-document footer { border-top: 1px solid var(--color-slate-300); margin-top: 1.5rem; padding-top: .875rem; }
+
+@media screen and (max-width: 540px) {
+  .sheet-row { grid-template-columns: 1fr; gap: .125rem; }
+  .sheet-actions { width: 100%; }
+  .sheet-actions button { flex: 1 0 auto; padding: .625rem .5rem; }
+}
+
+@page { size: A4; margin: 18mm; }
+@media print {
+  /* 其他步骤没有正式单据，快捷键打印也不能输出原文和待核对记录。 */
+  body:not(:has(.sheet-view)) > * { display: none !important; }
+  /* 结果页只保留事实单路径。无可用单据时，快捷键打印也不得露出核对记录。 */
+  body:has(.sheet-view) > :not(.sheet-view),
+  .sheet-view > :not(:first-child),
+  .sheet-view > div > :not(.workspace-view),
+  .sheet-view .workspace-view > :not(.workspace-shell),
+  .sheet-view .workspace-shell > :not([data-step-panel="result"]),
+  .sheet-view [data-step-panel="result"] > :not(.sheet-export),
+  .sheet-export > :not(.sheet-document) { display: none !important; }
+  body:has(.sheet-view), .sheet-view, .sheet-view > div, .sheet-view .workspace-view,
+  .sheet-view .workspace-shell, .sheet-view .sheet-export, .sheet-view .sheet-document {
+    display: block !important;
+    animation: none !important;
+    transform: none !important;
+    background: white !important;
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    min-height: 0 !important;
+    max-width: none !important;
+    overflow: visible !important;
+  }
+  .sheet-document { font-size: 11pt; }
+  .sheet-document h3 { font-size: 20pt; }
+  .sheet-document h4, .sheet-document > header { break-after: avoid; }
+  .sheet-row, .sheet-document li, .sheet-document footer { break-inside: avoid; }
+}

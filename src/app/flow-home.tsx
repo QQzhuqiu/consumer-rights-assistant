@@ -35,7 +35,7 @@ const FLOW_NODES: FlowNode[] = [
   {
     key: 'result',
     label: '整理结果',
-    description: '查看时间线与整理摘要',
+    description: '核对并保存事实单',
     step: '04',
   },
 ];

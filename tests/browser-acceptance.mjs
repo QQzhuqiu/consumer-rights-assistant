@@ -236,7 +236,7 @@ try {
     assert.doesNotMatch(await page.locator('[data-step-panel="fields"]').innerText(), /299|某某电商旗舰店|蓝牙耳机/);
     assert.equal(await page.locator('[data-testid^="field-"]').filter({ hasText: '尚未填写' }).count() >= 5, true);
     await home(page);
-    await page.getByRole('button', { name: '整理结果：查看时间线与整理摘要', exact: true }).click();
+    await page.getByRole('button', { name: '整理结果：核对并保存事实单', exact: true }).click();
     assert.doesNotMatch(await page.locator('[data-step-panel="result"]').innerText(), /299|某某电商旗舰店|蓝牙耳机/);
     await page.locator('[data-testid="try-demo"]:visible').click();
     await step(page, '字段核对');
@@ -429,7 +429,7 @@ try {
 
   await runCase('5 desktop and mobile layout, labelled controls and runtime smoke', async () => {
     const page = await pageStart();
-    await page.getByRole('button', { name: '整理结果：查看时间线与整理摘要', exact: true }).click();
+    await page.getByRole('button', { name: '整理结果：核对并保存事实单', exact: true }).click();
     const beforeBlankLocal = results.requests.length;
     await page.getByTestId('summary-open-local').click();
     await page.getByRole('dialog', { name: '确认本地整理的内容', exact: true })

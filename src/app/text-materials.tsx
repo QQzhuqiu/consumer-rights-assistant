@@ -103,11 +103,15 @@ function OriginalText({
 export default function TextMaterials({
   state,
   onAction,
+  onEditingChange,
+  editingField,
   locateTarget = null,
   onLocate,
 }: {
   state: PaymentReviewState;
   onAction: (action: PaymentAction) => void;
+  onEditingChange: (editing: boolean) => void;
+  editingField: boolean;
   locateTarget?: CandidateRef | null;
   onLocate?: (ref: CandidateRef) => void;
 }) {
@@ -122,6 +126,7 @@ export default function TextMaterials({
   }, [locateTarget]);
   const target = localTarget;
   const editing = editor !== null;
+  useEffect(() => { onEditingChange(editing); }, [editing, onEditingChange]);
   const locate = (ref: CandidateRef) => {
     setLocalTarget(ref);
     onLocate?.(ref);
@@ -250,6 +255,7 @@ export default function TextMaterials({
           <p className="mt-1 text-xs">归属与实付确认分开。相似商品、同店或同金额不会让材料自动归入。</p>
         </div>
       ) : <p className="mt-3 text-sm text-slate-600">尚未指定当前订单。先新增材料，再明确指定一份材料建立当前订单。</p>}
+      {editingField && <p role="status" className="mt-3 text-sm text-amber-900">有字段正在编辑。请先回到「字段核对」保存或取消修改，再指定当前订单。</p>}
 
       <form
         className="mt-4 space-y-3 rounded-md border border-slate-200 bg-ocean-pearl p-3"
@@ -324,7 +330,7 @@ export default function TextMaterials({
                 <button
                   type="button"
                   data-testid={`material-target-${material.number}`}
-                  disabled={editing || (state.target?.establishedFrom.materialId === material.id && state.target.establishedFrom.version === material.version)}
+                  disabled={editingField || editing || (state.target?.establishedFrom.materialId === material.id && state.target.establishedFrom.version === material.version)}
                   className={state.target ? BUTTON : PRIMARY}
                   onClick={() => onAction({ type: 'establish-target', materialId: material.id })}
                 >{state.target ? '按此材料重新核对当前订单（重置归属 / 实付）' : '指定为当前订单并归入'}</button>

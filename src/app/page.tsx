@@ -10,7 +10,9 @@ import type {
 
 import {
   changeTransactionMaterial,
+  confirmOrderField,
   createTransaction,
+  hasOrderIdConflict,
   hasTransactionContent,
   updateTransactionFields,
   updateTransactionPayment,
@@ -25,6 +27,7 @@ import { projectionRevisionKey } from '@/lib/payment-review';
 import AISummarySection from './ai-summary-result';
 import EvidencePreview from './evidence-preview';
 import ExtractionReview from './extraction-review';
+import FactSheetExport from './fact-sheet-export';
 import FactTimeline from './fact-timeline';
 import FlowHome from './flow-home';
 import MaterialChecklist from './material-checklist';
@@ -78,7 +81,7 @@ const STEPS: StepDefinition[] = [
   {
     key: 'result',
     label: '整理结果',
-    hint: '查看离线分析准备、事实时间线、材料记录清单与 AI 事实整理摘要。',
+    hint: '预览并保存消费纠纷事实单，也可以查看核对记录、时间线和整理摘要。',
   },
 ];
 
@@ -168,6 +171,10 @@ export default function HomePage() {
   const { userContext, material, mode, paymentReview } = transaction;
   const fields = transactionFields(transaction);
   const [locateTarget, setLocateTarget] = useState<CandidateRef | null>(null);
+  const [editingField, setEditingField] = useState(false);
+  const [editingPayment, setEditingPayment] = useState(false);
+  const [editingMaterial, setEditingMaterial] = useState(false);
+  const [checkingFile, setCheckingFile] = useState(false);
   const hasWork = hasTransactionContent(transaction) || localWorkRef.current;
   // 组件内部草稿只需在离开/替换时检查。捕获阶段仅写 ref，不抢在受控
   // 输入的 onChange 前重渲染；回到首页时 view 更新会读取最新标记。
@@ -201,6 +208,10 @@ export default function HomePage() {
     setTransaction((previous) => createTransaction(nextMode, previous.id + 1));
     localWorkRef.current = false;
     setLocateTarget(null);
+    setEditingField(false);
+    setEditingPayment(false);
+    setEditingMaterial(false);
+    setCheckingFile(false);
     setPendingMode(null);
     setWipeActive(false);
     setStep(nextMode === 'demo' ? 'fields' : 'evidence');
@@ -446,7 +457,7 @@ export default function HomePage() {
   }, []);
 
   return (
-    <div className="app-shell min-h-screen">
+    <div className={`app-shell min-h-screen${view === 'workspace' && step === 'result' ? ' sheet-view' : ''}`}>
       <div className="mx-auto w-full max-w-6xl min-w-0 px-3 py-4 sm:px-6 sm:py-8 lg:px-8 lg:py-10">
         <div hidden={view !== 'home'}>
           <FlowHome
@@ -624,15 +635,17 @@ export default function HomePage() {
         {/* 第 1 步：凭证 */}
         <div data-step-panel="evidence" hidden={step !== 'evidence'}>
           {mode === 'own' ? (
-            <TextMaterials state={paymentReview} onAction={onPaymentAction} locateTarget={locateTarget} />
+            <TextMaterials state={paymentReview} onAction={onPaymentAction} locateTarget={locateTarget}
+              onEditingChange={setEditingMaterial} editingField={editingField} />
           ) : null}
-          <EvidencePreview onMaterialChange={onMaterialChange} demoMode={mode === 'demo'} />
+          <EvidencePreview onMaterialChange={onMaterialChange} demoMode={mode === 'demo'} onCheckingChange={setCheckingFile} />
         </div>
 
         {/* 第 2 步：字段核对（含本地 mock 演示） */}
         <div data-step-panel="fields" hidden={step !== 'fields'}>
           {mode === 'own' ? (
-            <PaymentReview state={paymentReview} onAction={onPaymentAction} onLocate={locateCandidate} />
+            <PaymentReview key={paymentReview.target?.establishedFrom.materialId}
+              state={paymentReview} onAction={onPaymentAction} onLocate={locateCandidate} onEditingChange={setEditingPayment} />
           ) : null}
           <ExtractionReview
             fields={fields}
@@ -640,6 +653,10 @@ export default function HomePage() {
             mode={mode}
             material={material}
             amountManaged={paymentReview.target !== null}
+            onEditingChange={setEditingField}
+            orderReviewKeys={transaction.orderReviewKeys}
+            orderIdConflict={hasOrderIdConflict(transaction)}
+            onReviewOrderField={(key) => setTransaction((previous) => confirmOrderField(previous, key))}
           />
 
           {/*
@@ -671,6 +688,13 @@ export default function HomePage() {
 
         {/* 第 4 步：整理结果（全部为只读整理，除 AI 摘要需显式确认外不发送任何数据） */}
         <div data-step-panel="result" hidden={step !== 'result'}>
+          {view === 'workspace' && step === 'result' && (
+            <FactSheetExport
+              transaction={transaction}
+              pending={checkingFile ? 'checking' : editingMaterial ? 'material' : editingField ? 'field' : editingPayment ? 'payment' : null}
+              onReview={(target) => setStep(target)}
+            />
+          )}
           <PaymentReviewResult
             state={paymentReview}
             onReview={() => setStep('fields')}
@@ -755,7 +779,7 @@ export default function HomePage() {
       {/* ---------- 页脚：边界说明 ---------- */}
       <footer className="workspace-footer mt-8 border-t pt-5 text-xs leading-relaxed">
         <p>
-          当前没有凭证图片的真实模型识别、数据库、法规检索或材料生成功能；凭证文件仅在你的浏览器内预览。
+          事实单在本机生成。凭证文件仅在浏览器内预览，当前没有图片自动识别、数据库或法规检索功能。
           示例模式中的「本地 mock 识别」只请求本机占位接口，结果不进入本人交易。
         </p>
         <p className="mt-2">
