@@ -8,6 +8,7 @@ import {
   paymentReducer,
 } from '@/lib/payment-review';
 import type { PaymentAction, PaymentReviewState } from '@/types/payment-review';
+import { textBasisValid } from '@/lib/text-field-review';
 
 export type TransactionMode = 'own' | 'demo';
 
@@ -61,6 +62,7 @@ export function updateTransactionFields(
   if (state.mode === 'own' && fields.some((field) =>
     field.source === 'fixture' || field.source === 'mock',
   )) return state;
+  fields = fields.map(field => textBasisValid(field, state.paymentReview) ? field : { ...field, confirmed: false });
   if (state.paymentReview.target === null) return { ...state, fields };
   const conflicting = hasOrderIdConflict({ ...state, fields });
   const nextFields = fields.map((field) => {
@@ -88,11 +90,28 @@ export function confirmOrderField(state: TransactionState, key: ExtractionFieldK
   };
 }
 
+/** 快捷区的逐项明确确认，必须对照当前有效依据；不接受批量或记忆升级。 */
+export function confirmReviewedFields(state: TransactionState, fields: ExtractedField[]): TransactionState {
+  const reviewedKeys = fields.filter(f => f !== state.fields.find(old => old.key === f.key) &&
+    f.confirmed && (f.basis?.kind === 'text-field' ? textBasisValid(f, state.paymentReview)
+      : f.basis?.kind === 'material' && f.basis.materialId === state.material?.id && f.basis.status === 'current'))
+    .map(f => f.key);
+  return updateTransactionFields({ ...state, orderReviewKeys: state.orderReviewKeys.filter(key => !reviewedKeys.includes(key)) }, fields);
+}
+
 /** 所有结果、预览与摘要只读取这一份金额投影，不保留第二条独立事实。 */
 export function transactionFields(state: TransactionState): ExtractedField[] {
-  if (state.paymentReview.target === null) return state.fields;
+  const checked = state.fields.map(field => {
+    if (textBasisValid(field, state.paymentReview)) return field;
+    if (field.basis?.kind !== 'text-field') return { ...field, confirmed: false };
+    const basis = field.basis;
+    const material = state.paymentReview.materials.find(m => m.id === basis.materialId);
+    const status = material?.removed ? 'removed' : material?.version !== basis.materialVersion ? 'replaced' : 'withdrawn';
+    return { ...field, confirmed: false, basis: { ...basis, status } } as ExtractedField;
+  });
+  if (state.paymentReview.target === null) return checked;
   const amount = effectivePaymentField(state.paymentReview);
-  return state.fields.map((field) => field.key === 'amount' ? amount : field);
+  return checked.map((field) => field.key === 'amount' ? amount : field);
 }
 
 export function updateTransactionPayment(
@@ -102,7 +121,15 @@ export function updateTransactionPayment(
   if (state.mode === 'demo') return state;
   const paymentReview = paymentReducer(state.paymentReview, action);
   if (paymentReview === state.paymentReview) return state;
-  const next = { ...state, paymentReview };
+  // 失效写回保存，不能通过重新归入材料让旧确认自动复活。
+  const invalidText = state.fields.some(field => !textBasisValid(field, paymentReview));
+  const next = { ...state, paymentReview, fields: invalidText
+    ? transactionFields({ ...state, paymentReview }).map((field) => field.key === 'amount' ? state.fields.find(f => f.key === 'amount')! : field)
+    : state.fields };
+  if (action.type === 'select-standalone' && paymentReview.standaloneMaterialId !== state.paymentReview.standaloneMaterialId) {
+    return { ...next, fields: next.fields.map(field => ({ ...field, confirmed: false })),
+      orderReviewKeys: next.fields.filter(f => f.key !== 'amount' && f.value?.trim()).map(f => f.key) };
+  }
   if (action.type !== 'establish-target' || !paymentReview.target ||
     paymentReview.target === state.paymentReview.target) return next;
 
@@ -116,7 +143,7 @@ export function updateTransactionPayment(
   // 草稿以及本地文件都保留，不把它们自动当作新订单的事实。
   return {
     ...next,
-    fields: state.fields.map((field) => field.confirmed ? { ...field, confirmed: false } : field),
+    fields: next.fields.map((field) => field.confirmed ? { ...field, confirmed: false } : field),
     orderReviewKeys: state.fields.filter((field) =>
       field.key !== 'amount' && field.value?.trim()).map((field) => field.key),
     paymentReview: {

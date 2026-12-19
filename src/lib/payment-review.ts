@@ -396,6 +396,15 @@ function updateMaterial(
 
 export function paymentReducer(state: PaymentReviewState, action: PaymentAction): PaymentReviewState {
   switch (action.type) {
+    case 'select-standalone': {
+      const material = currentMaterial(state, action.materialId);
+      if (!material || material.identityIssues.length) return { ...state, notice: '请先解决这份材料内部的身份矛盾。' };
+      return { ...state, target: null, standaloneMaterialId: material.id,
+        materials: state.materials.map(m => ({ ...m, assigned: false })),
+        decision: state.decision ? { ...state.decision, status: 'invalidated', invalidatedReason: '已切换为单份材料整理，原实付不支持当前记录。' } : null,
+        decisionRevision: state.decisionRevision + 1, deferred: false,
+        notice: `已单独整理材料 ${material.number} 的非金额信息。其他材料保留但不混入；实付仍待核对。` };
+    }
     case 'add-material': {
       if (state.materials.some((material) => material.id === action.id) || action.text.trim() === '') return state;
       const number = Math.max(0, ...state.materials.map((material) => material.number)) + 1;
@@ -491,6 +500,7 @@ export function paymentReducer(state: PaymentReviewState, action: PaymentAction)
       return {
         ...state,
         target: { identity: structuredClone(material.identity), establishedFrom: { materialId: material.id, version: material.version } },
+        standaloneMaterialId: null,
         materials: state.materials.map((entry) => ({ ...entry, assigned: entry.id === material.id && !entry.removed })),
         decision: state.decision ? { ...state.decision, status: 'invalidated', invalidatedReason: '当前订单已重新指定，须重新选择确认。' } : null,
         decisionRevision: state.decisionRevision + 1, deferred: false,

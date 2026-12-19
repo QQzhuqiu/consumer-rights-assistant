@@ -42,6 +42,10 @@ function sheetRow(transaction: TransactionState, field: ExtractedField): SheetRo
   const value = field.value?.trim();
   if (!field.confirmed || !value || !canConfirmField(field) || !basis) return null;
 
+  if (basis.kind === 'text-field') {
+    return { key, label: FIELD_LABELS[key], value,
+      basis: `文本材料 ${basis.materialNumber} · 版本 ${basis.materialVersion} · ${basis.method === 'rule' ? '由文本提取后本人确认' : '对照文本手填'}` };
+  }
   if (basis.kind === 'text') {
     // transactionFields 已完成同订单、支付、币种及冲突校验。这里仅核实展示的引用与数值吻合。
     const { paymentReview } = transaction;
@@ -67,7 +71,7 @@ function sheetRow(transaction: TransactionState, field: ExtractedField): SheetRo
   const row = { key, label: FIELD_LABELS[key], value: displayValue };
   if (basis.kind === 'memory') return { ...row, basis: '凭记忆填写，未关联凭证' };
   if (transaction.material?.id !== basis.materialId) return null;
-  return { ...row, basis: `本地凭证 · 版本 ${transaction.evidenceVersion} · 对照手填` };
+  return { ...row, basis: `本地凭证 · 版本 ${transaction.evidenceVersion} · 对照${basis.fileKind === 'pdf' ? 'PDF' : '截图'}手填` };
 }
 
 export function buildFactSheet(transaction: TransactionState): FactSheet {
@@ -99,6 +103,6 @@ export function buildFactSheet(transaction: TransactionState): FactSheet {
   const canExport = facts.length + memories.length > 0;
   return {
     facts, memories, gaps, canExport,
-    blockedReason: canExport ? null : '请先核对并确认商家、商品或服务、交易日期、金额中的至少一项。',
+    blockedReason: canExport ? null : '请先核对并确认商家、商品或服务、交易日期、金额中的至少一项。先对照一份材料确认一项信息，或单独确认一项本人回忆。',
   };
 }

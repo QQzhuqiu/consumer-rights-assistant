@@ -70,6 +70,7 @@ type AISummarySectionProps = {
   evidenceVersion: string;
   /** 生成摘要或开始请求也属于本交易的工作，供替换确认使用。 */
   onActivity?: () => void;
+  blockedReason?: string | null;
 };
 
 /** 窄范围判断：非 null、非数组的对象。 */
@@ -130,6 +131,7 @@ export default function AISummarySection({
   userContext,
   evidenceVersion,
   onActivity,
+  blockedReason = null,
 }: AISummarySectionProps) {
   /** 确认对话框是否打开。 */
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -156,7 +158,7 @@ export default function AISummarySection({
     () => buildAISummaryInput(fields, userContext, selectedKeys),
     [fields, userContext, selectedKeys],
   );
-  const inputKey = summarySnapshotKey(input, evidenceVersion);
+  const inputKey = summarySnapshotKey(input, `${evidenceVersion}:${blockedReason ?? 'ready'}`);
   const requestStateRef = useRef<SummaryRequestState | null>(null);
   if (requestStateRef.current === null) {
     requestStateRef.current = createSummaryRequestState(inputKey);
@@ -189,6 +191,7 @@ export default function AISummarySection({
 
   /** 本地与外发模式都先展示相同的派生预览，再由用户主动确认。 */
   const openDialog = (mode: 'remote' | 'local') => {
+    if (blockedReason) return;
     // 重新打开预览视为一次新的选择，原请求不能干预新对话框。
     requestState.cancel();
     setPending(null);
@@ -198,6 +201,7 @@ export default function AISummarySection({
 
   /** 只接受仍属于当前输入与当前组件的结果，包括失败后的本地回退。 */
   const handleConfirm = useCallback(async () => {
+    if (blockedReason) return;
     onActivity?.();
     requestState.replaceInput(inputKey);
     if (dialogMode === 'local') {
@@ -241,7 +245,7 @@ export default function AISummarySection({
       },
       settled: () => setPending(null),
     });
-  }, [dialogMode, input, inputKey, onActivity, requestState]);
+  }, [blockedReason, dialogMode, input, inputKey, onActivity, requestState]);
 
   const handleCancel = useCallback(() => {
     requestState.cancel();
@@ -262,6 +266,7 @@ export default function AISummarySection({
       >
         AI 事实整理摘要
       </h2>
+      {blockedReason && <p role="status" data-testid="summary-blocked" className="mt-3 text-sm text-amber-900">{blockedReason}</p>}
 
       <p className="mt-2 text-sm leading-relaxed text-slate-600">
         可以先在本机整理已确认字段和本次勾选的陈述，也可确认发送后交给
@@ -314,6 +319,7 @@ export default function AISummarySection({
           <button
             type="button"
             data-testid="summary-open-remote"
+            disabled={!!blockedReason}
             onClick={() => openDialog('remote')}
             className="field-action-button mt-3 rounded-md bg-primary px-4 py-2.5 text-sm font-semibold text-white hover:bg-primary-hover disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 disabled:hover:bg-slate-300"
           >
@@ -322,6 +328,7 @@ export default function AISummarySection({
           <button
             type="button"
             data-testid="summary-open-local"
+            disabled={!!blockedReason}
             onClick={() => openDialog('local')}
             className="field-action-button ml-2 mt-3 rounded-md border border-ocean-border bg-white px-4 py-2.5 text-sm font-semibold text-ocean-deep hover:bg-ocean-soft disabled:opacity-60"
           >
@@ -442,6 +449,7 @@ export default function AISummarySection({
           <button
             type="button"
             data-testid="summary-open-remote"
+            disabled={!!blockedReason}
             onClick={() => openDialog('remote')}
             className="field-action-button mt-3 rounded-md bg-primary px-4 py-2.5 text-sm font-semibold text-white hover:bg-primary-hover disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 disabled:hover:bg-slate-300"
           >
@@ -450,6 +458,7 @@ export default function AISummarySection({
           <button
             type="button"
             data-testid="summary-open-local"
+            disabled={!!blockedReason}
             onClick={() => openDialog('local')}
             className="field-action-button ml-2 mt-3 rounded-md border border-ocean-border bg-white px-4 py-2.5 text-sm font-semibold text-ocean-deep hover:bg-ocean-soft disabled:opacity-60"
           >
@@ -471,7 +480,7 @@ export default function AISummarySection({
       </p>
 
       {/* ---------- 确认对话框 ---------- */}
-      {dialogOpen && portalReady && typeof document !== 'undefined'
+      {dialogOpen && !blockedReason && portalReady && typeof document !== 'undefined'
         ? createPortal(
             <AISummaryConfirmDialog
               input={input}

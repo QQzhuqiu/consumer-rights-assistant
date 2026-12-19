@@ -69,6 +69,8 @@ export type PaymentDecision = {
   invalidatedReason?: string;
 };
 export type PaymentReviewState = {
+  /** 无当前订单时，用户明确选定一份独立整理非金额信息，不代表材料已归属。 */
+  standaloneMaterialId?: string | null;
   materials: TextMaterial[];
   target: PaymentTarget | null;
   decision: PaymentDecision | null;
@@ -78,6 +80,7 @@ export type PaymentReviewState = {
   notice: string;
 };
 export type PaymentAction =
+  | { type: 'select-standalone'; materialId: string }
   | { type: 'add-material'; id: string; title: string; text: string }
   | { type: 'replace-material'; id: string; title: string; text: string }
   | { type: 'remove-material'; id: string }

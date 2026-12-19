@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Third-round evidence is isolated from all second-round artifacts.
 import assert from 'node:assert/strict';
+import { reveal, openResultDetails } from './browser-visibility.mjs';
 import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -12,10 +13,10 @@ import { group5, independent, refund, independentRefund } from './round3-payment
 const projectRoot = fileURLToPath(new URL('../', import.meta.url));
 const artifacts = resolve(process.env.PZ_BROWSER_ARTIFACT_DIR ??
   join(projectRoot, 'tests', 'artifacts', 'round3'));
-assert.ok(['round3', 'round4'].some((round) => {
+assert.ok(['round3', 'round4', 'round5'].some((round) => {
   const root = join(projectRoot, 'tests', 'artifacts', round);
   return artifacts === root || artifacts.startsWith(root + sep);
-}), 'Regression evidence must stay under tests/artifacts/round3 or round4.');
+}), 'Regression evidence must stay under tests/artifacts/round3, round4 or round5.');
 const before = process.argv.includes('--phase1-before');
 const identityOnly = process.argv.includes('--multi-identity');
 const manualOnly = process.argv.includes('--multi-manual') || identityOnly;
@@ -110,8 +111,12 @@ async function start() {
 async function step(page, name) {
   await page.getByRole('navigation', { name: '流程步骤', exact: true })
     .getByRole('button', { name: new RegExp(name) }).click();
+  if (name === '凭证') await page.getByTestId(multi ? 'input-kind-text' : 'input-kind-file').click();
+  if (name === '整理结果') await openResultDetails(page);
+  if (name === '字段核对') await reveal(page, page.getByTestId('field-edit-merchantName'));
 }
 async function edit(page, key, value, basis) {
+  await reveal(page, page.getByTestId(`field-edit-${key}`));
   await page.getByTestId(`field-edit-${key}`).click();
   await page.getByTestId(`field-input-${key}`).fill(value);
   if (basis) await page.getByTestId(`field-basis-choice-${key}`).selectOption(basis);
@@ -132,6 +137,7 @@ async function settle(page) {
     requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 async function localSummary(page) {
+  await reveal(page, page.getByTestId('summary-open-local'));
   await page.getByTestId('summary-open-local').click();
   await page.getByRole('button', { name: '确认本地整理', exact: true }).click();
   await page.getByTestId('summary-result').waitFor();
@@ -156,6 +162,7 @@ function responseGate(marker, fail) {
 }
 
 async function sendSummary(page) {
+  await reveal(page, page.getByTestId('summary-open-remote'));
   await page.getByTestId('summary-open-remote').click();
   const preview = await page.getByTestId('summary-input-preview').innerText();
   await page.getByRole('button', { name: '确认发送', exact: true }).click();
@@ -211,9 +218,11 @@ async function assertAmount(page, value, sourceKind = 'rule-text') {
 
 async function replaceText(page, number, material) {
   await step(page, '凭证');
+  await reveal(page, page.getByTestId(`material-replace-${number}`));
   await page.getByTestId(`material-replace-${number}`).click();
   await page.getByTestId('replace-material-title').fill(material.title);
   await page.getByTestId('replace-material-text').fill(material.raw);
+  await reveal(page, page.getByTestId('save-material-replacement'));
   await page.getByTestId('save-material-replacement').click();
 }
 
@@ -225,6 +234,7 @@ async function runMulti() {
   await addTextMaterial(page, group5[0], 1);
   await page.getByTestId('material-target-1').click();
   await chooseCandidate(page, 1, '299', '已对照订单详情核对实付。');
+  await reveal(page, page.getByTestId('field-edit-amount'));
   assert.equal(await page.getByTestId('field-edit-amount').count(), 0,
     'Managed payment must not expose a second independent amount editor.');
   await assertAmount(page, '299');
@@ -256,7 +266,9 @@ async function runMulti() {
   assert.match(await paymentPanel.innerText(), /289/);
   assert.match(await page.getByTestId('payment-conflict').innerText(), /10/);
   assert.equal(await page.getByTestId('payment-current-decision').count(), 0);
+  await reveal(page, page.getByTestId('fields-confirm-all'));
   if (await page.getByTestId('fields-confirm-all').isEnabled()) {
+    await reveal(page, page.getByTestId('fields-confirm-all'));
     await page.getByTestId('fields-confirm-all').click();
   }
   await assertAmount(page, null);
@@ -400,13 +412,16 @@ async function runMulti() {
   assert.equal(await page.getByTestId('summary-result').count(), 0);
   await assertAmount(page, '687.25');
   await step(page, '凭证');
+  await reveal(page, page.getByTestId('material-replace-2'));
   await page.getByTestId('material-replace-2').click();
   const revisedText = `${sameValue.raw}\n补充：已重新核对。`;
   await page.getByTestId('replace-material-text').fill(revisedText);
   await step(page, '整理结果');
-  assert.equal(await page.getByTestId('summary-result').count(), 1);
+  assert.equal(await page.getByTestId('summary-result').count(), 0);
+  assert.ok(await page.getByTestId('summary-open-remote').isDisabled());
   await step(page, '凭证');
   assert.equal(await page.getByTestId('replace-material-text').inputValue(), revisedText);
+  await reveal(page, page.getByTestId('save-material-replacement'));
   await page.getByTestId('save-material-replacement').click();
   await assertAmount(page, null);
   assert.equal(await page.getByTestId('summary-result').count(), 0);
@@ -427,6 +442,7 @@ async function runMulti() {
     await step(page, '整理结果');
     const marker = `STALE_MULTI_${fail ? 'FAILURE' : 'SUCCESS'}`;
     const gate = responseGate(marker, fail);
+    await reveal(page, page.getByTestId('summary-open-remote'));
     await page.getByTestId('summary-open-remote').click();
     await page.getByRole('button', { name: '确认发送', exact: true }).click();
     await gate.observed;
@@ -452,6 +468,7 @@ async function runMulti() {
   };
   await addTextMaterial(page, manual, 1);
   assert.equal(await materialCandidates(page, 1, /512\.80/).count(), 0);
+  await reveal(page, page.getByTestId('material-identity-edit-1'));
   await page.getByTestId('material-identity-edit-1').click();
   for (const [key, value] of Object.entries({
     platform: '雾岚平台', orderId: 'WL-NEW-8129', paymentId: 'PAY-MANUAL-392',
@@ -459,6 +476,7 @@ async function runMulti() {
   })) await page.getByTestId(`identity-edit-${key}`).fill(value);
   await page.getByTestId('identity-order-complete').check();
   await page.getByTestId('save-material-correction').click();
+  await reveal(page, page.getByTestId('material-add-candidate-1'));
   await page.getByTestId('material-add-candidate-1').click();
   const secondNumber = manual.raw.lastIndexOf('512.80');
   await page.getByTestId('candidate-original-selection').evaluate((element, start) => {
@@ -512,6 +530,7 @@ async function runMulti() {
     const identityBlockedImage = `${phase}-identity-blocked-material.png`;
     await page.getByTestId('material-1').screenshot({ path: join(artifacts, identityBlockedImage) });
     report.screenshots.push(identityBlockedImage);
+    await reveal(page, page.getByTestId('material-identity-edit-1'));
     await page.getByTestId('material-identity-edit-1').click();
     assert.equal(await page.getByTestId('identity-edit-orderId').inputValue(), 'SL7782-6103');
     // Explicitly accepting the same first value must clear its ambiguity, without inventing a new value.
@@ -538,9 +557,12 @@ try {
   let page = await start();
   await page.getByRole('button', { name: '字段核对：逐项确认凭证信息', exact: true }).click();
   await edit(page, 'amount', '899', 'memory');
+  await reveal(page, page.getByTestId('field-edit-amount'));
   await page.getByTestId('field-edit-amount').click();
   await page.getByTestId('field-input-amount').fill('869');
+  await reveal(page, page.getByTestId('fields-confirm-all'));
   const batchEnabled = await page.getByTestId('fields-confirm-all').isEnabled();
+  await reveal(page, page.getByTestId('fields-confirm-all'));
   if (batchEnabled) await page.getByTestId('fields-confirm-all').click();
   const editorCount = await page.getByTestId('field-input-amount').count();
   await step(page, '整理结果');
@@ -563,6 +585,7 @@ try {
     assert.equal(await page.getByTestId('field-input-amount').inputValue(), '869');
     await page.getByTestId('field-save-amount').click();
     assert.equal(await page.getByTestId('field-unconfirm-amount').count(), 0);
+    await reveal(page, page.getByTestId('field-confirm-amount'));
     await page.getByTestId('field-confirm-amount').click();
   }
   await page.close();
@@ -570,11 +593,14 @@ try {
   page = await start();
   await page.getByRole('button', { name: '字段核对：逐项确认凭证信息', exact: true }).click();
   await edit(page, 'amount', '899', 'memory');
+  await reveal(page, page.getByTestId('field-confirm-amount'));
   await page.getByTestId('field-confirm-amount').click();
   await edit(page, 'transactionDate', '2026-06-12', 'memory');
+  await reveal(page, page.getByTestId('field-confirm-transactionDate'));
   await page.getByTestId('field-confirm-transactionDate').click();
   if (!before) {
     await edit(page, 'orderId', 'PRIVATE-STRUCTURED-ORDER', 'memory');
+    await reveal(page, page.getByTestId('field-confirm-orderId'));
     await page.getByTestId('field-confirm-orderId').click();
     await step(page, '事实陈述');
     await page.getByLabel('事情经过', { exact: true }).fill('UNSELECTED_PRIVATE_STATEMENT');
@@ -584,6 +610,7 @@ try {
   const timeline = await page.locator('section[aria-labelledby="fact-timeline-heading"]').innerText();
   await localSummary(page);
   const local = await page.getByTestId('summary-result').innerText();
+  await reveal(page, page.getByTestId('summary-open-remote'));
   await page.getByTestId('summary-open-remote').click();
   const preview = await page.getByTestId('summary-input-preview').innerText();
   await page.getByRole('button', { name: '确认发送', exact: true }).click();
@@ -616,6 +643,7 @@ try {
   await writeFile(join(artifacts, 'synthetic-order-899.png'), image.buffer);
   if (!before) {
     await step(page, '凭证');
+    await page.getByTestId('input-kind-file').click();
     await page.getByTestId('evidence-file-input').setInputFiles(image);
     await waitForPreview(page, image.name);
     await step(page, '整理结果');
@@ -623,9 +651,11 @@ try {
     assert.match(await page.getByTestId('summary-result').innerText(), /凭记忆填写/);
     await step(page, '字段核对');
     await edit(page, 'amount', '899', 'material');
+    await reveal(page, page.getByTestId('field-confirm-amount'));
     await page.getByTestId('field-confirm-amount').click();
     await step(page, '整理结果');
     assert.equal(await page.getByTestId('summary-result').count(), 0);
+    await reveal(page, page.getByTestId('summary-open-remote'));
     await page.getByTestId('summary-open-remote').click();
     const materialPreview = await page.getByTestId('summary-input-preview').innerText();
     await page.getByRole('button', { name: '确认发送', exact: true }).click();
@@ -645,8 +675,10 @@ try {
   if (!before) {
     page = await start();
     await page.locator('[data-testid="try-demo"]:visible').click();
+    await reveal(page, page.getByTestId('field-confirm-amount'));
     await page.getByTestId('field-confirm-amount').click();
     await step(page, '整理结果');
+    await reveal(page, page.getByTestId('summary-open-remote'));
     await page.getByTestId('summary-open-remote').click();
     const demoPreview = await page.getByTestId('summary-input-preview').innerText();
     await page.getByRole('button', { name: '确认发送', exact: true }).click();
@@ -665,14 +697,17 @@ try {
   ]) {
     page = await start();
     await page.getByRole('button', { name: '凭证：选择并预览凭证文件', exact: true }).click();
+    await page.getByTestId('input-kind-file').click();
     await page.getByTestId('evidence-file-input').setInputFiles(image);
     await waitForPreview(page, image.name);
     await step(page, '字段核对');
     await edit(page, 'amount', '899', 'material');
+    await reveal(page, page.getByTestId('field-confirm-amount'));
     await page.getByTestId('field-confirm-amount').click();
     await step(page, '整理结果');
     await localSummary(page);
     await step(page, '凭证');
+    await page.getByTestId('input-kind-file').click();
     await page.getByTestId('evidence-file-input').setInputFiles(invalid);
     if (!before) await page.locator('#evidence-error').waitFor();
     await settle(page);
@@ -691,7 +726,10 @@ try {
     });
     if (!before) {
       assert.equal(confirmed, 1);
-      assert.equal(summary, 1);
+      // File validation temporarily blocks summary; even a rejected replacement expires its old snapshot.
+      assert.equal(summary, 0);
+      await localSummary(page);
+      assert.equal(await page.getByTestId('summary-result').count(), 1);
       assert.match(basis, /synthetic-order-899/);
       assert.doesNotMatch(basis, /已替换|已移除/);
       assert.ok(imageDetails.every((image) => image.width > 0 && /synthetic-order-899/.test(image.alt)));
@@ -703,6 +741,7 @@ try {
     for (const action of ['newer-selection', 'remove', 'new-transaction']) {
       page = await start();
       await page.getByRole('button', { name: '凭证：选择并预览凭证文件', exact: true }).click();
+      await page.getByTestId('input-kind-file').click();
       await page.getByTestId('evidence-file-input').setInputFiles(image);
       await waitForPreview(page, image.name);
       await page.evaluate(() => {
@@ -726,10 +765,12 @@ try {
         };
       });
       const pendingImage = { ...image, name: 'delayed-candidate.png' };
+      await page.getByTestId('input-kind-file').click();
       await page.getByTestId('evidence-file-input').setInputFiles(pendingImage);
       await page.waitForFunction(() => window.__pzDecodeTest.gates.length === 1);
       const delayedURL = await page.evaluate(() => window.__pzDecodeTest.gates[0].url);
       if (action === 'newer-selection') {
+        await page.getByTestId('input-kind-file').click();
         await page.getByTestId('evidence-file-input').setInputFiles({ ...image, name: 'newest-candidate.png' });
         await page.waitForFunction(() => window.__pzDecodeTest.gates.length === 2);
         await page.evaluate(() => window.__pzDecodeTest.gates[1].release());

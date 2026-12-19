@@ -11,6 +11,7 @@ import type {
 import {
   changeTransactionMaterial,
   confirmOrderField,
+  confirmReviewedFields,
   createTransaction,
   hasOrderIdConflict,
   hasTransactionContent,
@@ -39,6 +40,10 @@ import PaymentReviewResult from './payment-review-result';
 import TransactionActions from './transaction-actions';
 import TransactionReplaceDialog from './transaction-replace-dialog';
 import UserCaseContextSection from './user-case-context';
+import { NarrativeIntake, FileFieldReview, TextFieldReview, BUTTON, PRIMARY } from './quick-intake';
+import RefundReview from './refund-review';
+import { REVIEW_HOLDS, reviewHold } from '@/lib/review-hold';
+import { buildFactSheet } from '@/lib/fact-sheet';
 
 /** 视图状态：入口首页 vs 工作区 */
 type ViewMode = 'home' | 'workspace';
@@ -66,7 +71,7 @@ const STEPS: StepDefinition[] = [
   {
     key: 'evidence',
     label: '凭证',
-    hint: '在本机选择并预览凭证文件；文件只留在浏览器内，不会上传。',
+    hint: '把手边的一份信息放进来，看看能确认什么。无需先准备完整材料。',
   },
   {
     key: 'fields',
@@ -75,7 +80,7 @@ const STEPS: StepDefinition[] = [
   },
   {
     key: 'context',
-    label: '事实陈述',
+    label: '事实陈述（选填）',
     hint: '用你自己的话填写事实经过与处理诉求；这部分由你输入，不是凭证提取结果。',
   },
   {
@@ -175,6 +180,12 @@ export default function HomePage() {
   const [editingPayment, setEditingPayment] = useState(false);
   const [editingMaterial, setEditingMaterial] = useState(false);
   const [checkingFile, setCheckingFile] = useState(false);
+  const [editingQuick, setEditingQuick] = useState(false);
+  const [editingTextFact, setEditingTextFact] = useState(false);
+  const [inputKind, setInputKind] = useState<'story' | 'text' | 'file'>('text');
+  const [fullReviewOpen, setFullReviewOpen] = useState(false);
+  const pendingReview = reviewHold({ checking: checkingFile, material: editingMaterial,
+    field: editingField || editingQuick || editingTextFact, payment: editingPayment });
   const hasWork = hasTransactionContent(transaction) || localWorkRef.current;
   // 组件内部草稿只需在离开/替换时检查。捕获阶段仅写 ref，不抢在受控
   // 输入的 onChange 前重渲染；回到首页时 view 更新会读取最新标记。
@@ -212,6 +223,9 @@ export default function HomePage() {
     setEditingPayment(false);
     setEditingMaterial(false);
     setCheckingFile(false);
+    setEditingQuick(false);
+    setEditingTextFact(false);
+    setFullReviewOpen(false);
     setPendingMode(null);
     setWipeActive(false);
     setStep(nextMode === 'demo' ? 'fields' : 'evidence');
@@ -224,6 +238,7 @@ export default function HomePage() {
   const cancelReplacement = useCallback(() => setPendingMode(null), []);
   const locateCandidate = (ref: CandidateRef) => {
     setLocateTarget({ ...ref });
+    setInputKind('text');
     setStep('evidence');
   };
 
@@ -369,11 +384,11 @@ export default function HomePage() {
   };
 
   const goPrevious = (event: ReactMouseEvent<HTMLButtonElement>) => {
-    if (!isFirst) activateStep(STEPS[activeIndex - 1].key, event);
+    if (!isFirst) activateStep(step === 'result' ? 'fields' : STEPS[activeIndex - 1].key, event);
   };
 
   const goNext = (event: ReactMouseEvent<HTMLButtonElement>) => {
-    if (!isLast) activateStep(STEPS[activeIndex + 1].key, event);
+    if (!isLast) activateStep(step === 'fields' ? 'result' : STEPS[activeIndex + 1].key, event);
   };
 
   /**
@@ -508,44 +523,14 @@ export default function HomePage() {
           <header className="workspace-heading">
             <span aria-hidden="true" className="workspace-heading-mark" />
             <div className="min-w-0">
-              <p className="workspace-eyebrow">四步整理工作台</p>
+              <p className="workspace-eyebrow">添加材料 → 核对信息 → 保存事实单</p>
               <h1>{activeStep.label}</h1>
               <p>{activeStep.hint}</p>
             </div>
             <span className="workspace-heading-wave" aria-hidden="true" />
           </header>
 
-        {/* ---------- 首屏边界提示（保留：产品边界必须始终可见） ---------- */}
-        <section
-          aria-labelledby="boundary-heading"
-          className="workspace-notice mt-6 rounded-lg border border-amber-300 bg-amber-50 p-4 sm:p-5"
-        >
-          <h2
-            id="boundary-heading"
-            className="text-sm font-semibold text-amber-900 sm:text-base"
-          >
-            使用前请先了解
-          </h2>
-          <ul className="mt-3 space-y-2 text-sm leading-relaxed text-amber-900">
-            <li className="flex gap-2">
-              <span aria-hidden="true" className="mt-1 shrink-0 font-semibold">
-                ·
-              </span>
-              <span>
-                AI 输出仅用于信息整理辅助，<strong className="font-semibold">不替代法律意见</strong>。
-              </span>
-            </li>
-            <li className="flex gap-2">
-              <span aria-hidden="true" className="mt-1 shrink-0 font-semibold">
-                ·
-              </span>
-              <span>
-              用户陈述、材料提取结果与 AI 推断<strong className="font-semibold">应明确区分</strong>，
-              三者不会混为一谈。
-            </span>
-          </li>
-        </ul>
-      </section>
+        <p className="mt-4 rounded-md bg-white p-3 text-sm text-slate-700">内容只在当前页面暂存，刷新会清空；下载事实单才会在本机留下副本。陈述与材料分开，不自动上传，不判断责任。</p>
 
       {/* ---------- 四步导航（步骤轨道） ---------- */}
       {/*
@@ -634,19 +619,56 @@ export default function HomePage() {
 
         {/* 第 1 步：凭证 */}
         <div data-step-panel="evidence" hidden={step !== 'evidence'}>
+          <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="选择输入方式">
+            {([['text', '粘贴文字'], ['file', '选择截图 / PDF'], ['story', '说说情况']] as const).map(([kind, label]) =>
+              <button type="button" key={kind} aria-pressed={inputKind === kind} className={inputKind === kind ? PRIMARY : BUTTON}
+                data-testid={`input-kind-${kind}`} onClick={() => setInputKind(kind)}>{label}</button>)}
+          </div>
+          <div hidden={inputKind !== 'story'}>
+          {mode === 'own' && <NarrativeIntake value={userContext.incidentDescription}
+            onContinue={() => setInputKind('text')}
+            onChange={(value) => setUserContext(previous => ({ ...previous, incidentDescription: value }))} />}
+          </div>
+          <div hidden={inputKind !== 'text'}>
+          <h2 className="mt-5 text-lg font-semibold text-ocean-deep">添加手边的一份材料</h2>
+          <p className="mt-2 text-sm">可以只贴一段订单文字，或选择一张截图 / PDF。个人叙述请放在上方「你的陈述」。</p>
           {mode === 'own' ? (
             <TextMaterials state={paymentReview} onAction={onPaymentAction} locateTarget={locateTarget}
-              onEditingChange={setEditingMaterial} editingField={editingField} />
+              onEditingChange={setEditingMaterial} editingField={editingField || editingTextFact || editingQuick} />
           ) : null}
+          </div>
+          <div hidden={inputKind !== 'file'}>
           <EvidencePreview onMaterialChange={onMaterialChange} demoMode={mode === 'demo'} onCheckingChange={setCheckingFile} />
+          {mode === 'own' && <FileFieldReview material={material} fields={fields} version={transaction.evidenceVersion} onFields={(next) => setTransaction(previous => confirmReviewedFields(previous, next))} onEditingChange={setEditingQuick} />}
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button type="button" className={PRIMARY} data-testid="evidence-to-fields" onClick={() => setStep('fields')}>下一步：核对信息</button>
+            <button type="button" className={BUTTON} data-testid="evidence-to-sheet" onClick={() => setStep('result')}>预览或保存事实单</button>
+          </div>
         </div>
 
         {/* 第 2 步：字段核对（含本地 mock 演示） */}
         <div data-step-panel="fields" hidden={step !== 'fields'}>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={BUTTON} onClick={() => setStep('evidence')}>返回添加材料</button>
+            <button type="button" className={PRIMARY} data-testid="fields-to-sheet" onClick={() => setStep('result')}>保存事实单，其余可以待补</button>
+          </div>
+          {mode === 'own' && <TextFieldReview state={paymentReview} fields={fields} onAction={onPaymentAction} onFields={(next) => setTransaction(previous => confirmReviewedFields(previous, next))} onEditingChange={setEditingTextFact} disabled={editingField || editingMaterial || editingQuick} />}
+          {mode === 'own' && <RefundReview state={paymentReview} />}
+          {mode === 'own' && buildFactSheet(transaction).canExport && !pendingReview &&
+            <p role="status" className="mt-3 rounded border border-ocean-border bg-ocean-soft p-3 text-sm text-ocean-deep">
+              可以先保存{!fields.find(f => f.key === 'amount')?.confirmed ? '，金额待核对' : ''}。经过选填，其他分析条件不影响事实单保存。
+            </p>}
+          {mode === 'own' && fields.some(f => f.basis && f.basis.kind !== 'memory' && f.basis.status !== 'current') &&
+            <p role="status" data-testid="field-source-invalid" className="mt-3 text-sm text-amber-900">有字段原依据已撤回或变更，旧值仅作草稿。请对照当前原句重新确认，或展开更多处理改选依据 / 撤销。</p>}
+          {pendingReview && <p role="status" className="mt-3 text-sm text-amber-900">{REVIEW_HOLDS[pendingReview]}</p>}
           {mode === 'own' ? (
             <PaymentReview key={paymentReview.target?.establishedFrom.materialId}
               state={paymentReview} onAction={onPaymentAction} onLocate={locateCandidate} onEditingChange={setEditingPayment} />
           ) : null}
+          <details className="mt-4" open={mode === 'demo' || (!material && paymentReview.materials.length === 0) || editingField || fullReviewOpen}
+            onToggle={(event) => { if (material || paymentReview.materials.length) setFullReviewOpen(event.currentTarget.open); }}>
+          <summary className="cursor-pointer text-sm font-semibold text-ocean-deep">更多处理：手填、回忆、修改或撤销</summary>
           <ExtractionReview
             fields={fields}
             onFieldsChange={setFields}
@@ -658,6 +680,7 @@ export default function HomePage() {
             orderIdConflict={hasOrderIdConflict(transaction)}
             onReviewOrderField={(key) => setTransaction((previous) => confirmOrderField(previous, key))}
           />
+          </details>
 
           {/*
             ---------- 阶段 4.2c-2：本地 mock 识别 ----------
@@ -691,10 +714,11 @@ export default function HomePage() {
           {view === 'workspace' && step === 'result' && (
             <FactSheetExport
               transaction={transaction}
-              pending={checkingFile ? 'checking' : editingMaterial ? 'material' : editingField ? 'field' : editingPayment ? 'payment' : null}
+              pending={pendingReview}
               onReview={(target) => setStep(target)}
             />
           )}
+          <details className="mt-5"><summary className="cursor-pointer font-semibold text-ocean-deep">可选：核对记录、经过与 AI 整理</summary>
           <PaymentReviewResult
             state={paymentReview}
             onReview={() => setStep('fields')}
@@ -739,11 +763,14 @@ export default function HomePage() {
               · 输出仅用于信息整理，不作法律判断，也不代替用户确认任何字段。
           */}
           <AISummarySection
-            fields={fields}
+            fields={pendingReview ? fields.map(f => ({ ...f, confirmed: false })) : fields}
+            blockedReason={pendingReview ? REVIEW_HOLDS[pendingReview] : null}
             userContext={userContext}
             evidenceVersion={`${transaction.id}:${transaction.evidenceVersion}:${projectionRevisionKey(paymentReview)}`}
             onActivity={markLocalWork}
           />
+          </details>
+          <button type="button" className={`${BUTTON} mt-4`} onClick={() => setStep('fields')}>返回核对信息</button>
         </div>
       </div>
 
@@ -772,7 +799,7 @@ export default function HomePage() {
           disabled={isLast}
           className={NEXT_BUTTON_CLASS}
         >
-          下一步
+          {step === 'fields' ? '前往保存（经过可选）' : '下一步'}
         </button>
       </div>
 

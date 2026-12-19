@@ -37,11 +37,21 @@ export type ExtractionFieldKey =
 export type ExtractionStatus = 'success' | 'partial' | 'failed';
 
 /** 文件内容仍留在预览组件；业务层只保存本地引用。 */
-export type LocalMaterial = { id: string; name: string };
+export type LocalMaterial = { id: string; name: string; kind?: 'image' | 'pdf' };
 
 /** 录入方式由 source 表达，basis 单独记录手填内容的依据。 */
 export type FieldBasis =
   | { kind: 'memory' }
+  | {
+      kind: 'text-field';
+      materialId: string;
+      materialNumber: number;
+      materialVersion: number;
+      range: { start: number; end: number };
+      quote: string;
+      method: 'rule' | 'manual';
+      status: 'current' | 'replaced' | 'removed' | 'withdrawn';
+    }
   | {
       kind: 'text';
       materialId: string;
@@ -55,6 +65,7 @@ export type FieldBasis =
       kind: 'material';
       materialId: string;
       materialName: string;
+      fileKind?: 'image' | 'pdf';
       status: 'current' | 'replaced' | 'removed';
     };
 

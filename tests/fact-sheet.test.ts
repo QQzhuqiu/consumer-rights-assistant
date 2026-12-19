@@ -62,7 +62,7 @@ test('已确认回忆单列，待核对金额、文件名、原始陈述、备�
   state.userContext.incidentDescription = '陈述涉及另一单 905.45';
   const sheet = buildFactSheet(state);
   assert.deepEqual(sheet.facts.map((row) => row.value), ['云杏商行']);
-  assert.match(sheet.facts[0].basis, /对照手填/);
+  assert.match(sheet.facts[0].basis, /对照(?:截图|PDF)手填/);
   assert.deepEqual(sheet.memories.map((row) => row.value), ['收音机']);
   assert.match(sheet.gaps.join(''), /金额待核对/);
   assert.doesNotMatch(JSON.stringify(sheet), /173\.56|905\.45|顾客姓名|local-private|ORDER-|草稿备注|陈述涉及/);

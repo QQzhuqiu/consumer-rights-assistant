@@ -4,19 +4,14 @@ import { useState } from 'react';
 import { buildFactSheet, type FactSheet, type SheetRow } from '@/lib/fact-sheet';
 import type { TransactionState } from '@/lib/transaction-state';
 import './fact-sheet.css';
+import { REVIEW_HOLDS, type ReviewHold } from '@/lib/review-hold';
 
 type Props = {
   transaction: TransactionState;
-  pending: 'checking' | 'field' | 'material' | 'payment' | null;
+  pending: ReviewHold;
   onReview: (target: 'fields' | 'evidence') => void;
 };
 
-const holds = {
-  checking: '正在检查新凭证。检查完成后，事实单会自动更新。',
-  field: '有字段正在编辑。请先保存或取消修改，再预览事实单。',
-  payment: '实付选择或理由已修改。请重新确认或恢复原选择，再预览事实单。',
-  material: '有材料正在编辑。请先保存或取消修改，再预览事实单。',
-};
 const title = '消费纠纷事实单';
 const footer = '本单由本人核对整理，仅供参考，不替代专业法律意见。请保留原始凭证。';
 const brand = '凭证明白';
@@ -59,7 +54,7 @@ export default function FactSheetExport({ transaction, pending, onReview }: Prop
   })}`);
   const [notice, setNotice] = useState('');
   const sheet = buildFactSheet(transaction);
-  const blocked = pending ? holds[pending] : sheet.blockedReason;
+  const blocked = pending ? REVIEW_HOLDS[pending] : sheet.blockedReason;
   const ready = !pending && sheet.canExport;
   const demo = transaction.mode === 'demo';
 

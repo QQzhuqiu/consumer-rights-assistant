@@ -751,6 +751,7 @@ export default function ExtractionReview({
                           kind: 'material',
                           materialId: material.id,
                           materialName: material.name,
+                          fileKind: material.kind,
                           status: 'current',
                         });
                       } else setDraftBasis(undefined);

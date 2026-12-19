@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Use only synthetic records. Start the local web app before running this script.
 import assert from 'node:assert/strict';
+import { reveal, openResultDetails } from './browser-visibility.mjs';
 import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -84,18 +85,25 @@ async function run(name, action) {
     await page.close();
   }
 }
-const step = (page, name) => page.getByRole('navigation', { name: '流程步骤', exact: true })
-  .getByRole('button', { name: new RegExp(name) }).click();
+async function step(page, name) {
+  await page.getByRole('navigation', { name: '流程步骤', exact: true }).getByRole('button', { name: new RegExp(name) }).click();
+  if (name === '凭证') await page.getByTestId('input-kind-text').click();
+  if (name === '整理结果') await openResultDetails(page);
+  if (name === '字段核对') await reveal(page, page.getByTestId('field-edit-merchantName'));
+}
 async function edit(page, key, value, basis = 'material', confirm = true) {
   await step(page, '字段核对');
+  await reveal(page, page.getByTestId(`field-edit-${key}`));
   await page.getByTestId(`field-edit-${key}`).click();
   await page.getByTestId(`field-input-${key}`).fill(value);
   await page.getByTestId(`field-basis-choice-${key}`).selectOption(basis);
   await page.getByTestId(`field-save-${key}`).click();
+  await reveal(page, page.getByTestId(`field-confirm-${key}`));
   if (confirm) await page.getByTestId(`field-confirm-${key}`).click();
 }
 async function attach(page, amount) {
   await step(page, '凭证');
+  await page.getByTestId('input-kind-file').click();
   const name = `PRIVATE_FILE_${amount}.png`;
   const buffer = await page.evaluate((amount) => {
     const canvas = document.createElement('canvas');
@@ -105,6 +113,7 @@ async function attach(page, amount) {
     ctx.fillText(amount ? `金额 ${amount} 元` : '商家名称对照凭证 · 手账套装', 10, 75);
     return canvas.toDataURL().split(',')[1];
   }, amount);
+  await page.getByTestId('input-kind-file').click();
   await page.getByTestId('evidence-file-input').setInputFiles({
     name, mimeType: 'image/png', buffer: Buffer.from(buffer, 'base64'),
   });
@@ -112,6 +121,7 @@ async function attach(page, amount) {
 }
 async function add(page, index, fixture) {
   await step(page, '凭证');
+  await page.getByTestId('input-kind-text').click();
   await page.getByTestId('text-material-title').fill(`PRIVATE_TITLE_${index}`);
   await page.getByTestId('text-material-text').fill(`${fixture.raw}\n备注 PRIVATE_ORIGINAL_${index}`);
   await page.getByTestId('add-text-material').click();
@@ -198,6 +208,7 @@ try {
     await page.getByTestId('material-target-1').click();
     await add(page, 2, { raw: otherOrder.raw.replace('299.00', '389.30') });
     await step(page, '字段核对');
+    await reveal(page, page.getByTestId('field-edit-itemName'));
     await page.getByTestId('field-edit-itemName').click();
     await page.getByTestId('field-input-itemName').fill('订单A保存的旧商品草稿');
     await page.getByTestId('field-basis-choice-itemName').selectOption('material');
@@ -209,12 +220,15 @@ try {
     assert.ok(await page.getByTestId('material-target-2').isEnabled());
     await page.getByTestId('material-target-2').click();
     await selectPayment(page, 2);
+    await reveal(page, page.getByTestId('fields-confirm-all'));
     const batch = page.getByTestId('fields-confirm-all');
     assert.ok(await batch.isEnabled(), 'Batch must run, not pass by remaining disabled.');
     await batch.click();
+    await reveal(page, page.getByTestId('field-confirm-itemName'));
     assert.ok(await page.getByTestId('field-confirm-itemName').isEnabled());
     await verify(page, 'saved-draft-order-b', [/389\.30/, /材料\s*2/], /订单A保存的旧商品草稿|299/);
     await step(page, '字段核对');
+    await reveal(page, page.getByTestId('field-edit-itemName'));
     await page.getByTestId('field-edit-itemName').click();
     assert.equal(await page.getByTestId('field-input-itemName').inputValue(), '订单A保存的旧商品草稿');
     await page.getByRole('button', { name: '取消修改', exact: true }).click();
@@ -229,6 +243,7 @@ try {
   await run('empty-and-demo', async (page) => {
     await blocked(page, /299|蓝牙耳机/);
     await page.locator('[data-testid="try-demo"]:visible').click();
+    await reveal(page, page.getByTestId('field-confirm-amount'));
     await page.getByTestId('field-confirm-amount').click();
     await blocked(page, /299|蓝牙耳机/);
     await page.locator('[data-testid="new-transaction"]:visible').click();
@@ -245,9 +260,11 @@ try {
     await page.getByLabel('事情经过', { exact: true }).fill('PRIVATE_STATEMENT 陈述中出现 899 和其他订单。');
     await verify(page, 'pending', [/海棠纸品社/, /金额|实付/], /899|62781/);
     await step(page, '字段核对');
+    await reveal(page, page.getByTestId('field-confirm-amount'));
     await page.getByTestId('field-confirm-amount').click();
     await verify(page, 'confirmed', [/海棠纸品社/, /899/, /手填|手动/], /62781/);
     await step(page, '字段核对');
+    await reveal(page, page.getByTestId('field-edit-amount'));
     await page.getByTestId('field-edit-amount').click();
     await page.getByTestId('field-input-amount').fill('869');
     await blocked(page, /899|869|PRIVATE_/);
@@ -269,6 +286,7 @@ try {
     await blocked(page, /899|869|PRIVATE_|海棠纸品社/);
     await page.evaluate(() => window.finishReceiptCheck());
     await step(page, '凭证');
+    await page.getByTestId('input-kind-file').click();
     await replacement;
     await blocked(page, /899|869|PRIVATE_|海棠纸品社/);
     await edit(page, 'amount', '869');
@@ -349,6 +367,7 @@ try {
     const switchOrder = page.getByTestId('material-target-2');
     assert.ok(await switchOrder.isEnabled());
     await step(page, '字段核对');
+    await reveal(page, page.getByTestId('field-edit-itemName'));
     await page.getByTestId('field-edit-itemName').click();
     const itemDraft = page.getByTestId('field-input-itemName');
     assert.equal(await itemDraft.inputValue(), '');
@@ -366,14 +385,18 @@ try {
 
     // Make an ordinary field eligible so the batch action actually runs.
     await edit(page, 'itemName', '手账套装', 'material', false);
+    await reveal(page, page.getByTestId('fields-confirm-all'));
     await page.getByTestId('fields-confirm-all').click();
+    await reveal(page, page.getByTestId('field-confirm-merchantName'));
     assert.ok(await page.getByTestId('field-confirm-merchantName').isEnabled());
     await verify(page, 'order-two-batch', [/389\.30/, /手账套装/], /海棠纸品社|299/);
     await step(page, '字段核对');
+    await reveal(page, page.getByTestId('field-confirm-merchantName'));
     await page.getByTestId('field-confirm-merchantName').click();
     await verify(page, 'order-two-individual', [/海棠纸品社/, /389\.30/], /299/);
 
     await step(page, '凭证');
+    await reveal(page, page.getByTestId('material-replace-2'));
     await page.getByTestId('material-replace-2').click();
     const draft = otherOrder.raw.replace('299.00', '385.60');
     await page.getByTestId('replace-material-text').fill(draft);

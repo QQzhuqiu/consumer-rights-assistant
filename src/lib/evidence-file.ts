@@ -153,7 +153,7 @@ export function createEvidenceFileLoader(overrides: Partial<EvidenceFileDependen
           objectUrl: job.objectUrl,
           kind: isPdf ? 'pdf' : 'image',
           typeLabel: TYPE_LABELS[file.type],
-          material: { id: dependencies.createId(), name: file.name },
+          material: { id: dependencies.createId(), name: file.name, kind: isPdf ? 'pdf' : 'image' },
         };
         const previous = current;
         current = evidence;

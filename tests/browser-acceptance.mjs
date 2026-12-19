@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict';
+import { reveal, openResultDetails } from './browser-visibility.mjs';
 import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -151,6 +152,9 @@ async function screenshot(page, name) {
 async function step(page, name) {
   await page.getByRole('navigation', { name: '流程步骤', exact: true })
     .getByRole('button', { name: new RegExp(name) }).click();
+  if (name === '凭证') await page.getByTestId('input-kind-file').click();
+  if (name === '整理结果') await openResultDetails(page);
+  if (name === '字段核对') await reveal(page, page.getByTestId('field-edit-merchantName'));
 }
 
 async function home(page) {
@@ -164,6 +168,7 @@ async function freshTransaction(page) {
 }
 
 async function editAmount(page, value, basis) {
+  await reveal(page, page.getByTestId('field-edit-amount'));
   await page.getByTestId('field-edit-amount').click();
   await page.getByTestId('field-input-amount').fill(value);
   if (basis) await page.getByTestId('field-basis-choice-amount').selectOption(basis);
@@ -177,6 +182,7 @@ async function waitEvidence(page, name) {
 }
 
 async function summaryDialog(page) {
+  await reveal(page, page.getByTestId('summary-open-remote'));
   await page.getByTestId('summary-open-remote').click();
   const dialog = page.getByRole('dialog', { name: '确认将要发送的内容', exact: true });
   await dialog.waitFor();
@@ -240,6 +246,7 @@ try {
     assert.doesNotMatch(await page.locator('[data-step-panel="result"]').innerText(), /299|某某电商旗舰店|蓝牙耳机/);
     await page.locator('[data-testid="try-demo"]:visible').click();
     await step(page, '字段核对');
+    await reveal(page, page.getByTestId('field-confirm-amount'));
     await page.getByTestId('field-confirm-amount').click();
     await step(page, '事实陈述');
     await page.getByLabel('事情经过', { exact: true }).fill('示例陈述：仅用于隔离验收');
@@ -278,6 +285,7 @@ try {
   await runCase('2 manual 899 is pending until confirmed; no-op and ordinary navigation preserve basis', async () => {
     const page = await pageStart();
     await page.getByRole('button', { name: '凭证：选择并预览凭证文件', exact: true }).click();
+    await page.getByTestId('input-kind-file').click();
     await page.getByTestId('evidence-file-input').setInputFiles(image899);
     await waitEvidence(page, image899.name);
     await step(page, '字段核对');
@@ -295,6 +303,7 @@ try {
     assert.equal(results.requests.length, beforeCancel);
     await screenshot(page, '02-899-pending-only');
     await page.getByRole('button', { name: '回到字段核对', exact: true }).click();
+    await reveal(page, page.getByTestId('field-confirm-amount'));
     await page.getByTestId('field-confirm-amount').click();
     await editAmount(page, '899');
     assert.equal(await page.getByTestId('field-basis-amount').innerText(), basis);
@@ -331,6 +340,7 @@ try {
     assert.match(await page.getByTestId('field-basis-amount').innerText(), /已替换/);
     assert.match(await page.getByTestId('field-basis-amount').innerText(), /899/);
     assert.doesNotMatch(await page.getByTestId('field-basis-amount').innerText(), /869/);
+    await reveal(page, page.getByTestId('field-confirm-amount'));
     assert.equal(await page.getByTestId('field-confirm-amount').isDisabled(), true);
     await step(page, '整理结果');
     assert.match(await page.getByTestId('pending-amount').innerText(), /899/);
@@ -340,6 +350,7 @@ try {
     assert.equal(await page.getByLabel('事情经过', { exact: true }).inputValue(), '独立陈述，替换材料后应保留。');
     await step(page, '字段核对');
     await editAmount(page, '869', 'material');
+    await reveal(page, page.getByTestId('field-confirm-amount'));
     await page.getByTestId('field-confirm-amount').click();
     await step(page, '整理结果');
     const facts = await page.getByTestId('confirmed-facts').innerText();
@@ -364,12 +375,19 @@ try {
     await step(page, '字段核对');
     await editAmount(page, '869');
     await step(page, '整理结果');
+    // Explicit editing blocks old AI snapshots even if the saved field value is unchanged.
+    assert.equal(await page.getByTestId('summary-result').count(), 0);
+    queuedResponse({ marker: 'CURRENT_869_SUMMARY' });
+    const renewed = await summaryDialog(page);
+    await renewed.getByRole('button', { name: '确认发送', exact: true }).click();
+    await page.getByTestId('summary-result').waitFor();
     assert.match(await page.getByTestId('summary-result').innerText(), /CURRENT_869_SUMMARY/);
     await home(page);
     await page.getByRole('button', { name: '继续整理', exact: true }).click();
     assert.match(await page.getByTestId('summary-result').innerText(), /CURRENT_869_SUMMARY/);
     await screenshot(page, '03-only-869-confirmed');
     const beforeLocal = results.requests.length;
+    await reveal(page, page.getByTestId('summary-open-local'));
     await page.getByTestId('summary-open-local').click();
     const localDialog = page.getByRole('dialog', { name: '确认本地整理的内容', exact: true });
     await localDialog.getByRole('button', { name: '确认本地整理', exact: true }).click();
@@ -386,11 +404,13 @@ try {
         await page.getByRole('button', { name: '字段核对：逐项确认凭证信息', exact: true }).click();
         if (action === 'changed-material') {
           await step(page, '凭证');
+          await page.getByTestId('input-kind-file').click();
           await page.getByTestId('evidence-file-input').setInputFiles(image899);
           await waitEvidence(page, image899.name);
           await step(page, '字段核对');
         }
         await editAmount(page, '899', action === 'changed-material' ? 'material' : 'memory');
+        await reveal(page, page.getByTestId('field-confirm-amount'));
         await page.getByTestId('field-confirm-amount').click();
         await step(page, '整理结果');
         const beforeCancel = results.requests.length;
@@ -406,9 +426,11 @@ try {
         if (action === 'changed-input') {
           await step(page, '字段核对');
           await editAmount(page, '869');
+          await reveal(page, page.getByTestId('field-confirm-amount'));
           await page.getByTestId('field-confirm-amount').click();
         } else if (action === 'changed-material') {
           await step(page, '凭证');
+          await page.getByTestId('input-kind-file').click();
           await page.getByTestId('evidence-file-input').setInputFiles(image869);
           await waitEvidence(page, image869.name);
         } else {
@@ -431,6 +453,7 @@ try {
     const page = await pageStart();
     await page.getByRole('button', { name: '整理结果：核对并保存事实单', exact: true }).click();
     const beforeBlankLocal = results.requests.length;
+    await reveal(page, page.getByTestId('summary-open-local'));
     await page.getByTestId('summary-open-local').click();
     await page.getByRole('dialog', { name: '确认本地整理的内容', exact: true })
       .getByRole('button', { name: '确认本地整理', exact: true }).click();
@@ -442,6 +465,7 @@ try {
     await home(page);
     await page.getByRole('button', { name: '字段核对：逐项确认凭证信息', exact: true }).click();
     await editAmount(page, '869', 'memory');
+    await reveal(page, page.getByTestId('field-confirm-amount'));
     await page.getByTestId('field-confirm-amount').click();
     await step(page, '整理结果');
     for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
@@ -473,6 +497,7 @@ try {
   await runCase('6 unsaved-only drafts survive navigation and replacement cancellation; removing evidence invalidates 869', async () => {
     let page = await pageStart();
     await page.getByRole('button', { name: '字段核对：逐项确认凭证信息', exact: true }).click();
+    await reveal(page, page.getByTestId('field-edit-amount'));
     await page.getByTestId('field-edit-amount').click();
     await page.getByTestId('field-input-amount').fill('899');
     await page.getByTestId('field-basis-choice-amount').selectOption('memory');
@@ -496,15 +521,18 @@ try {
 
     page = await pageStart();
     await page.getByRole('button', { name: '凭证：选择并预览凭证文件', exact: true }).click();
+    await page.getByTestId('input-kind-file').click();
     await page.getByTestId('evidence-file-input').setInputFiles(image869);
     await waitEvidence(page, image869.name);
     await step(page, '字段核对');
     await editAmount(page, '869', 'material');
+    await reveal(page, page.getByTestId('field-confirm-amount'));
     await page.getByTestId('field-confirm-amount').click();
     await step(page, '事实陈述');
     await page.getByLabel('事情经过', { exact: true }).fill('独立陈述：删除凭证后继续保留。');
     await step(page, '整理结果');
     const beforeLocal = results.requests.length;
+    await reveal(page, page.getByTestId('summary-open-local'));
     await page.getByTestId('summary-open-local').click();
     await page.getByTestId('summary-context-incidentDescription').check();
     await page.getByRole('dialog', { name: '确认本地整理的内容', exact: true })
@@ -524,6 +552,7 @@ try {
     await step(page, '字段核对');
     assert.match(await page.getByTestId('field-basis-amount').innerText(), /已移除/);
     assert.match(await page.getByTestId('field-amount').innerText(), /869/);
+    await reveal(page, page.getByTestId('field-confirm-amount'));
     assert.equal(await page.getByTestId('field-confirm-amount').isDisabled(), true);
     await step(page, '整理结果');
     assert.match(await page.getByTestId('pending-amount').innerText(), /869/);

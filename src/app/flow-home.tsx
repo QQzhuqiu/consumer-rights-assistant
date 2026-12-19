@@ -28,8 +28,8 @@ const FLOW_NODES: FlowNode[] = [
   },
   {
     key: 'context',
-    label: '事实陈述',
-    description: '补充经过与处理诉求',
+    label: '事实陈述（选填）',
+    description: '可选补充经过与处理诉求',
     step: '03',
   },
   {
@@ -60,7 +60,7 @@ export default function FlowHome({
         <p className="flow-home-kicker">消费事实整理工具</p>
         <h1>凭证明白 · AI消费权益助手</h1>
         <p className="flow-home-intro">
-          把消费材料整理成可核对的事实线索，帮助你更清楚地看见发生了什么。
+          把手边的一份信息放进来，看看能确认什么。
         </p>
         <div className="mt-5">
           <TransactionActions
@@ -78,7 +78,7 @@ export default function FlowHome({
             </button>
           ) : (
             <p className="mt-3 text-xs leading-relaxed text-slate-600">
-              默认整理自己的交易，字段从空白开始；可直接选择下面任一步。
+              添加材料 → 核对信息 → 保存事实单。无需先写经过或使用 AI；当页草稿刷新会清空。
             </p>
           )}
         </div>

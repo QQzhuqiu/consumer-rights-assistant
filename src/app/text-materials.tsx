@@ -244,7 +244,7 @@ export default function TextMaterials({
 
   return (
     <section aria-labelledby="text-materials-heading" className="mt-8 rounded-lg border border-ocean-border bg-white p-4 sm:p-5">
-      <h2 id="text-materials-heading" className="text-base font-semibold text-ocean-deep">多份文本材料 · 原文与归属</h2>
+      <h2 id="text-materials-heading" className="text-base font-semibold text-ocean-deep">粘贴订单文字 · 每份原文独立保留</h2>
       <p className="mt-2 text-sm leading-relaxed text-slate-600">
         每次新增保留独立材料编号与版本。原文只留在本机；本机规则读取的编号和金额都是候选，
         由你确认归入当前订单，金额还需在下一步单独核对。
@@ -254,7 +254,7 @@ export default function TextMaterials({
           当前订单：{state.target.identity.platform?.value ?? '平台待补充'} · {state.target.identity.orderId?.value ?? '完整订单号待补充'}
           <p className="mt-1 text-xs">归属与实付确认分开。相似商品、同店或同金额不会让材料自动归入。</p>
         </div>
-      ) : <p className="mt-3 text-sm text-slate-600">尚未指定当前订单。先新增材料，再明确指定一份材料建立当前订单。</p>}
+      ) : <p className="mt-3 text-sm text-slate-600">尚未指定当前订单。单份材料即使没有完整单号，也能先到「字段核对」确认店名、商品或日期。实付需另核对平台、完整单号、支付及币种，不以尾号或支付流水代替。</p>}
       {editingField && <p role="status" className="mt-3 text-sm text-amber-900">有字段正在编辑。请先回到「字段核对」保存或取消修改，再指定当前订单。</p>}
 
       <form
@@ -272,7 +272,7 @@ export default function TextMaterials({
           setError('');
         }}
       >
-        <label className="block text-xs font-medium text-slate-700" htmlFor="text-material-title">材料标题</label>
+        <label className="block text-xs font-medium text-slate-700" htmlFor="text-material-title">材料标题（可不填）</label>
         <input id="text-material-title" data-testid="text-material-title" className={INPUT} value={title} maxLength={80} onChange={(event) => setTitle(event.target.value)} placeholder="例如：订单详情、支付明细" />
         <label className="block text-xs font-medium text-slate-700" htmlFor="text-material-text">粘贴这份材料的完整原文</label>
         <textarea id="text-material-text" data-testid="text-material-text" className={`${INPUT} min-h-36`} value={text} maxLength={20000} onChange={(event) => setText(event.target.value)} placeholder="保留平台、完整订单号、支付流水、时间、币种及金额含义，缺少的内容可以之后人工补充。" />
@@ -296,6 +296,13 @@ export default function TextMaterials({
                 </span>
               </div>
               <OriginalText materialId={material.id} number={material.number} version={material} target={target} />
+              {!material.removed && (!material.identity.orderId?.complete || !material.identity.platform) && (
+                <div className="mt-3 text-sm text-amber-900" data-testid={`material-next-step-${material.number}`}>
+                  <p>现在可以先核对这份原文中的商家、商品或日期；同屏有当前订单时须先确认归属。</p>
+                  <p>实付暂不能确认：{!material.identity.platform ? '平台信息缺失。' : ''}{!material.identity.orderId?.complete ? '缺少可核对的完整订单号。' : ''}补线索后仍需核对支付流水、时间、币种与矛盾。</p>
+                  <p>最值得补一份：含平台和完整单号的订单详情。也可展开下方操作手工补线索；不会保证补一项就解锁。</p>
+                </div>
+              )}
               <dl className="mt-3 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
                 {identityKeys.map((key) => {
                   const value = material.identity[key];
@@ -327,6 +334,8 @@ export default function TextMaterials({
                 </div>
               )}
               {!material.removed && <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" data-testid={`material-standalone-${material.number}`} disabled={editing || editingField}
+                  className={BUTTON} onClick={() => onAction({ type: 'select-standalone', materialId: material.id })}>只整理这份非金额信息（其他材料保留）</button>
                 <button
                   type="button"
                   data-testid={`material-target-${material.number}`}
@@ -336,6 +345,8 @@ export default function TextMaterials({
                 >{state.target ? '按此材料重新核对当前订单（重置归属 / 实付）' : '指定为当前订单并归入'}</button>
                 {state.target && !material.assigned && <button type="button" data-testid={`material-assign-${material.number}`} disabled={editing || assessment.status !== 'match'} className={PRIMARY} onClick={() => onAction({ type: 'assign-material', materialId: material.id })}>我核对了匹配理由，归入当前订单</button>}
                 {material.assigned && <button type="button" data-testid={`material-unassign-${material.number}`} disabled={editing} className={BUTTON} onClick={() => onAction({ type: 'unassign-material', id: material.id })}>撤回这份材料的归属</button>}
+              </div>}
+              {!material.removed && <details className="mt-3" open={thisEditor !== null || undefined}><summary className="cursor-pointer text-sm font-medium text-ocean-deep">更多材料操作：补线索、改金额、替换或移除</summary><div className="mt-3 flex flex-wrap gap-2">
                 <button type="button" data-testid={`material-identity-edit-${material.number}`} disabled={editing} className={BUTTON} onClick={() => editIdentity(material)}>人工补充 / 修正编号信息</button>
                 <button type="button" data-testid={`material-add-candidate-${material.number}`} disabled={editing} className={BUTTON} onClick={() => {
                   if (editing) return;
@@ -351,7 +362,7 @@ export default function TextMaterials({
                   setEditor({ kind: 'replace', materialId: material.id, title: material.title, text: material.text });
                 }}>替换这份材料</button>
                 <button type="button" data-testid={`material-remove-${material.number}`} disabled={editing} className={BUTTON} onClick={() => onAction({ type: 'remove-material', id: material.id })}>移除此材料</button>
-              </div>}
+              </div></details>}
               {state.target && !material.removed && (
                 <p className="mt-2 text-xs leading-6 text-slate-500">
                   重新核对当前订单会采用这份材料的编号信息，撤销其他材料的归属与原实付确认；
