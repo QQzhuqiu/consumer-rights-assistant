@@ -71,6 +71,7 @@ type AISummarySectionProps = {
   /** 生成摘要或开始请求也属于本交易的工作，供替换确认使用。 */
   onActivity?: () => void;
   blockedReason?: string | null;
+  active?: boolean;
 };
 
 /** 窄范围判断：非 null、非数组的对象。 */
@@ -132,6 +133,7 @@ export default function AISummarySection({
   evidenceVersion,
   onActivity,
   blockedReason = null,
+  active = true,
 }: AISummarySectionProps) {
   /** 确认对话框是否打开。 */
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -182,6 +184,13 @@ export default function AISummarySection({
     }
   }, [inputKey, pending, requestState, savedResult]);
 
+  useLayoutEffect(() => {
+    if (active) return;
+    requestState.cancel();
+    setPending(null);
+    setDialogOpen(false);
+  }, [active, requestState]);
+
   const toggleKey = useCallback((key: AISummaryUserContextKey) => {
     setSelectedKeys((previous) => ({
       ...previous,
@@ -191,7 +200,7 @@ export default function AISummarySection({
 
   /** 本地与外发模式都先展示相同的派生预览，再由用户主动确认。 */
   const openDialog = (mode: 'remote' | 'local') => {
-    if (blockedReason) return;
+    if (blockedReason || !active) return;
     // 重新打开预览视为一次新的选择，原请求不能干预新对话框。
     requestState.cancel();
     setPending(null);
@@ -201,7 +210,7 @@ export default function AISummarySection({
 
   /** 只接受仍属于当前输入与当前组件的结果，包括失败后的本地回退。 */
   const handleConfirm = useCallback(async () => {
-    if (blockedReason) return;
+    if (blockedReason || !active) return;
     onActivity?.();
     requestState.replaceInput(inputKey);
     if (dialogMode === 'local') {
@@ -245,7 +254,7 @@ export default function AISummarySection({
       },
       settled: () => setPending(null),
     });
-  }, [blockedReason, dialogMode, input, inputKey, onActivity, requestState]);
+  }, [active, blockedReason, dialogMode, input, inputKey, onActivity, requestState]);
 
   const handleCancel = useCallback(() => {
     requestState.cancel();

@@ -175,6 +175,8 @@ type ExtractionReviewProps = {
   orderIdConflict: boolean;
   onReviewOrderField: (key: ExtractionFieldKey) => void;
   onEditingChange: (editing: boolean) => void;
+  /** 从材料页或结果待办直达一个字段，保留已有编辑草稿。 */
+  editRequest?: { key: ExtractionFieldKey; revision: number; memory?: boolean };
 };
 
 export default function ExtractionReview({
@@ -187,6 +189,7 @@ export default function ExtractionReview({
   orderIdConflict,
   onReviewOrderField,
   onEditingChange,
+  editRequest,
 }: ExtractionReviewProps) {
   const meta = getFixtureMeta();
 
@@ -352,6 +355,19 @@ export default function ExtractionReview({
     },
     [editingKey, requestFocus],
   );
+  const lastEditRequest = useRef<number | null>(null);
+  useEffect(() => {
+    if (!editRequest || lastEditRequest.current === editRequest.revision) return;
+    lastEditRequest.current = editRequest.revision;
+    if (editingKey !== null) {
+      requestFocus({ kind: 'input' });
+      return;
+    }
+    const field = fields.find(field => field.key === editRequest.key);
+    if (!field || (amountManaged && field.key === 'amount')) return;
+    handleStartEdit(field);
+    if (editRequest.memory) setDraftBasis({ kind: 'memory' });
+  }, [editRequest, fields, amountManaged, editingKey, handleStartEdit, requestFocus]);
 
   /** 取消编辑：丢弃草稿，不改动 source / confirmed / value；焦点回到“修改此字段”。 */
   const handleCancelEdit = useCallback(
@@ -647,7 +663,7 @@ export default function ExtractionReview({
                   <p className="text-sm font-semibold text-slate-900">
                     {field.label}
                     <span className="ml-2 text-xs font-normal text-slate-400">
-                      {field.key}
+                      {/* internal field identifier omitted from buyer copy */}
                     </span>
                   </p>
 
@@ -995,7 +1011,7 @@ export default function ExtractionReview({
                   <dt className="text-sm font-semibold text-slate-900">
                     {field.label}
                     <span className="ml-2 text-xs font-normal text-slate-400">
-                      {field.key}
+                      {/* internal field identifier omitted from buyer copy */}
                     </span>
                   </dt>
                   <dd className="mt-1 text-sm text-slate-800">

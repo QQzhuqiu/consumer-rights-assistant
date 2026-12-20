@@ -13,6 +13,7 @@ node_modules/
 .yarn/unplugged/
 
 .next/
+.next-pz06*/
 out/
 dist/
 build/

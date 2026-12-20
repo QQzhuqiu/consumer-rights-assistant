@@ -2,6 +2,7 @@
 
 import { comparePaymentReview, formatCents } from '@/lib/payment-review';
 import type { CandidateRef, PaymentReviewState } from '@/types/payment-review';
+import './payment-review.css';
 
 type Props = {
   state: PaymentReviewState;
@@ -15,12 +16,12 @@ export default function PaymentReviewResult({ state, onReview, onLocate }: Props
   const comparison = comparePaymentReview(state);
   const confirmed = state.decision?.status === 'confirmed';
   return (
-    <section data-testid="payment-result" className="mt-6 rounded-lg border border-ocean-border bg-white p-4 sm:p-5">
-      <h2 className="text-base font-semibold text-ocean-deep">多凭证实付核对记录 · 仅本地</h2>
+    <section data-testid="payment-result" className="payment-result-summary">
+      <h2>实付核对记录 · 仅本地</h2>
       <p data-testid="payment-result-status" className="mt-2 text-sm text-slate-800">
         {confirmed ? '当前金额由你选择并确认。' :
           state.deferred ? '暂不处理：以下金额均待核对，不作为事实。' :
-            comparison.conflict ? '同次支付的整单实付有冲突，旧金额已退出当前事实。' :
+            comparison.conflict ? '同次支付出现不同的整单实付，尚未明确确认。' :
               '当前实付尚待你选择并确认。'}
       </p>
       {comparison.differenceCents !== null ? (
@@ -28,11 +29,11 @@ export default function PaymentReviewResult({ state, onReview, onLocate }: Props
           同口径差额：{formatCents(comparison.differenceCents)}；不以商品总额、优惠或渠道分项充当另一笔整单实付。
         </p>
       ) : null}
-      <ul className="mt-3 space-y-2">
+      <ul className="payment-result-list">
         {comparison.totals.map((candidate) => (
-          <li key={`${candidate.ref.materialId}:${candidate.ref.version}:${candidate.id}`} className="rounded-md border border-slate-200 p-3 text-sm">
+          <li key={`${candidate.ref.materialId}:${candidate.ref.version}:${candidate.id}`}>
             <p>
-              {formatCents(candidate.cents)} {candidate.currency} · 材料 {candidate.materialNumber} v{candidate.ref.version}
+              {formatCents(candidate.cents)} {candidate.currency} · 材料 {candidate.materialNumber} · 版本 {candidate.ref.version}
               {state.decision?.candidateRef.materialId === candidate.ref.materialId &&
                 state.decision.candidateRef.candidateId === candidate.id &&
                 state.decision.candidateRef.version === candidate.ref.version &&
@@ -65,7 +66,7 @@ export default function PaymentReviewResult({ state, onReview, onLocate }: Props
       <button type="button" onClick={onReview} className="field-action-button mt-4 rounded-md bg-ocean-primary px-4 py-2 text-sm font-semibold text-white hover:bg-ocean-primary-hover">
         返回实付核对
       </button>
-      <p className="mt-3 text-xs text-slate-500">归属与金额均由你确认；程序只做标签提取、标识匹配和精确金额比较，不推断退款已到账。</p>
+      <p className="mt-3 text-xs text-slate-500">订单归属与实付分别确认。退款进展另行对照，不据此推断到账。</p>
     </section>
   );
 }

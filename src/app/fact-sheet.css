@@ -104,32 +104,22 @@
 
 @page { size: A4; margin: 18mm; }
 @media print {
-  /* 其他步骤没有正式单据，快捷键打印也不能输出原文和待核对记录。 */
-  body:not(:has(.sheet-view)) > * { display: none !important; }
-  /* 结果页只保留事实单路径。无可用单据时，快捷键打印也不得露出核对记录。 */
-  body:has(.sheet-view) > :not(.sheet-view),
-  .sheet-view > :not(:first-child),
-  .sheet-view > div > :not(.workspace-view),
-  .sheet-view .workspace-view > :not(.workspace-shell),
-  .sheet-view .workspace-shell > :not([data-step-panel="result"]),
-  .sheet-view [data-step-panel="result"] > :not(.sheet-export),
-  .sheet-export > :not(.sheet-document) { display: none !important; }
-  body:has(.sheet-view), .sheet-view, .sheet-view > div, .sheet-view .workspace-view,
-  .sheet-view .workspace-shell, .sheet-view .sheet-export, .sheet-view .sheet-document {
-    display: block !important;
-    animation: none !important;
-    transform: none !important;
-    background: white !important;
-    box-shadow: none !important;
-    border: none !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    min-height: 0 !important;
-    max-width: none !important;
-    overflow: visible !important;
+  body > :not(#pz-app), #pz-app > :not(.pz-active-workspace),
+  .pz-active-workspace > :not(.pz-stage), .pz-active-workspace .pz-stage > :not([data-pz-panel="result"]),
+  .pz-active-workspace [data-pz-panel="result"] > :not(.sheet-export):not(.pz-save-section),
+  .pz-active-workspace .pz-save-section > :not(.sheet-export),
+  .pz-active-workspace .sheet-export > :not([data-exportable="true"]) { display: none !important; }
+  body, #pz-app, .pz-active-workspace, .pz-active-workspace .pz-stage,
+  .pz-active-workspace [data-pz-panel="result"], .pz-active-workspace .pz-save-section, .pz-active-workspace .sheet-export {
+    background:white!important; border:0!important; padding:0!important; margin:0!important;
+    display:block!important; min-height:0!important; max-width:none!important;
+    animation:none!important; transform:none!important; overflow:visible!important;
   }
-  .sheet-document { font-size: 11pt; }
-  .sheet-document h3 { font-size: 20pt; }
-  .sheet-document h4, .sheet-document > header { break-after: avoid; }
-  .sheet-row, .sheet-document li, .sheet-document footer { break-inside: avoid; }
+  body:not(:has(.pz-active-workspace [data-pz-panel="result"]:not([hidden]) [data-exportable="true"])) > * { display:none!important; }
+  .pz-active-workspace .sheet-document[data-exportable="true"] {
+    display:block!important; margin:0!important; padding:0!important;border:0!important;box-shadow:none!important;
+    background:white!important; font-size:11pt; max-width:none!important;
+  }
+  .sheet-document h3{font-size:20pt}.sheet-document h4,.sheet-document>header{break-after:avoid}
+  .sheet-row,.sheet-document li,.sheet-document footer{break-inside:avoid}
 }

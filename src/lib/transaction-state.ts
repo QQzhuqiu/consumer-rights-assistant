@@ -8,7 +8,7 @@ import {
   paymentReducer,
 } from '@/lib/payment-review';
 import type { PaymentAction, PaymentReviewState } from '@/types/payment-review';
-import { textBasisValid } from '@/lib/text-field-review';
+import { makeTextField, textBasisValid, textFieldSuggestions } from '@/lib/text-field-review';
 
 export type TransactionMode = 'own' | 'demo';
 
@@ -96,7 +96,19 @@ export function confirmReviewedFields(state: TransactionState, fields: Extracted
     f.confirmed && (f.basis?.kind === 'text-field' ? textBasisValid(f, state.paymentReview)
       : f.basis?.kind === 'material' && f.basis.materialId === state.material?.id && f.basis.status === 'current'))
     .map(f => f.key);
-  return updateTransactionFields({ ...state, orderReviewKeys: state.orderReviewKeys.filter(key => !reviewedKeys.includes(key)) }, fields);
+  const activeMaterials = state.paymentReview.materials.filter(material => !material.removed);
+  // 首次明确确认单份文字中的非金额项时，固定原材料范围。
+  // 不调用 select-standalone（它表示切换范围，会清掉确认），也不借新增时选择最新一份。
+  const firstText = !state.paymentReview.target && !state.paymentReview.standaloneMaterialId &&
+    activeMaterials.length === 1 && fields.find(field => reviewedKeys.includes(field.key) &&
+      field.basis?.kind === 'text-field' && field.basis.materialId === activeMaterials[0].id);
+  const paymentReview = firstText
+    ? { ...state.paymentReview, standaloneMaterialId: activeMaterials[0].id }
+    : state.paymentReview;
+  return updateTransactionFields({
+    ...state, paymentReview,
+    orderReviewKeys: state.orderReviewKeys.filter(key => !reviewedKeys.includes(key)),
+  }, fields);
 }
 
 /** 所有结果、预览与摘要只读取这一份金额投影，不保留第二条独立事实。 */
@@ -118,7 +130,8 @@ export function updateTransactionPayment(
   state: TransactionState,
   action: PaymentAction,
 ): TransactionState {
-  if (state.mode === 'demo') return state;
+  // 旧固定字段样例不具有文本交易身份；新的合成交易工厂则在自身状态内走真实材料链。
+  if (state.mode === 'demo' && state.fields.some(field => field.source === 'fixture' || field.source === 'mock')) return state;
   const paymentReview = paymentReducer(state.paymentReview, action);
   if (paymentReview === state.paymentReview) return state;
   // 失效写回保存，不能通过重新归入材料让旧确认自动复活。
@@ -130,7 +143,7 @@ export function updateTransactionPayment(
     return { ...next, fields: next.fields.map(field => ({ ...field, confirmed: false })),
       orderReviewKeys: next.fields.filter(f => f.key !== 'amount' && f.value?.trim()).map(f => f.key) };
   }
-  if (action.type !== 'establish-target' || !paymentReview.target ||
+  if ((action.type !== 'establish-target' && action.type !== 'join-materials') || !paymentReview.target ||
     paymentReview.target === state.paymentReview.target) return next;
 
   const before = state.paymentReview.target?.identity;
@@ -151,6 +164,27 @@ export function updateTransactionPayment(
       notice: '本次指定的订单与之前的订单不同。原手填内容已退回草稿，请按当前订单逐项核对。实付需单独确认。',
     },
   };
+}
+
+/** 独立合成交易，走与本人材料一致的归属、候选和确认管线。 */
+export function createDemoTransaction(id: number): TransactionState {
+  let state = createTransaction('own', id);
+  const first = [
+    '平台：云岭集市', '店铺：栀子灯具店', '商品：阅读台灯，米白色，1件',
+    '订单号 YL1218-3705｜支付流水 LK1218-5624',
+    '支付完成 2026-12-18 17:30:00｜人民币', '整单实付总额 168.00 元',
+  ].join('\n');
+  const second = [
+    '平台：云岭集市', '订单号 YL1218-3705｜支付流水 LK1218-5624',
+    '支付完成 2026-12-18 17:30:00｜人民币', '整单实付总额 158.00 元',
+  ].join('\n');
+  state = updateTransactionPayment(state, { type: 'add-material', id: `demo-${id}-1`, title: '合成订单详情', text: first });
+  const material = state.paymentReview.materials[0];
+  const merchant = textFieldSuggestions(material.text).find(suggestion => suggestion.key === 'merchantName')!;
+  state = confirmReviewedFields(state, makeTextField(state.fields, material, merchant));
+  state = updateTransactionPayment(state, { type: 'add-material', id: `demo-${id}-2`, title: '合成支付回执', text: second });
+  state = updateTransactionPayment(state, { type: 'join-materials', baseMaterialId: material.id, materialId: `demo-${id}-2` });
+  return { ...state, mode: 'demo' };
 }
 
 /** 只使依赖旧材料的字段失效，独立陈述与记忆录入继续保留。 */

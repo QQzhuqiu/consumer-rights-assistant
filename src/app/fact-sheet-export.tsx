@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { buildFactSheet, type FactSheet, type SheetRow } from '@/lib/fact-sheet';
+import { buildFactSheetPreview, type FactSheet, type SheetRow } from '@/lib/fact-sheet';
 import type { TransactionState } from '@/lib/transaction-state';
 import './fact-sheet.css';
 import { REVIEW_HOLDS, type ReviewHold } from '@/lib/review-hold';
@@ -10,6 +10,7 @@ type Props = {
   transaction: TransactionState;
   pending: ReviewHold;
   onReview: (target: 'fields' | 'evidence') => void;
+  recoveryLabel?: string;
 };
 
 const title = '消费纠纷事实单';
@@ -47,16 +48,17 @@ function DocumentRow({ row }: { row: SheetRow }) {
   );
 }
 
-export default function FactSheetExport({ transaction, pending, onReview }: Props) {
+export default function FactSheetExport({ transaction, pending, onReview, recoveryLabel }: Props) {
   // 切回结果页时重新生成。下载和打印只使用本次已经展示的内容。
   const [date] = useState(() => `整理日期　${new Date().toLocaleDateString('zh-CN', {
     year: 'numeric', month: 'long', day: 'numeric',
   })}`);
   const [notice, setNotice] = useState('');
-  const sheet = buildFactSheet(transaction);
+  const sheet = buildFactSheetPreview(transaction);
   const blocked = pending ? REVIEW_HOLDS[pending] : sheet.blockedReason;
   const ready = !pending && sheet.canExport;
   const demo = transaction.mode === 'demo';
+  const previewReady = !pending && sheet.facts.length + sheet.memories.length > 0;
 
   function download() {
     if (!ready) return;
@@ -105,11 +107,11 @@ export default function FactSheetExport({ transaction, pending, onReview }: Prop
             onClick={print} disabled={!ready}>打印 / 另存为 PDF</button>
         </div>
       </div>
-      {ready ? (
-        <article className="sheet-document" data-testid="fact-sheet-preview" aria-label={title}>
+      {previewReady ? (
+        <article data-exportable={ready ? "true" : undefined} className="sheet-document" data-testid="fact-sheet-preview" aria-label={title}>
           <header>
             <div>
-              <p>{brand}</p>
+              <p>{brand}{demo ? " · 合成示例" : ""}</p>
               <h3>{title}</h3>
             </div>
             <p>{date}</p>
@@ -133,17 +135,18 @@ export default function FactSheetExport({ transaction, pending, onReview }: Prop
           <p>{blocked}</p>
           {!demo && pending !== 'checking' && (
             <button type="button" onClick={() => onReview(pending === 'material' ? 'evidence' : 'fields')}>
-              {pending === 'material' ? '返回凭证' : '前往字段核对'}
+              {recoveryLabel ?? (pending === 'material' ? '返回凭证' : '前往字段核对')}
             </button>
           )}
         </div>
       )}
-      {ready && (
+      {previewReady && (
         <div className="sheet-note">
           <p>仅保存上方单据。原文、文件名、订单号、流水号、选择理由、个人陈述和 AI 摘要均不附带。</p>
           <p>手填的商家、商品和日期会原样显示，分享前请检查个人信息。已保存的文件不会随修改更新。</p>
         </div>
       )}
+      {demo && <p role="status" className="pz-info">示例不能导出或发送。返回「整理我的材料」继续本人交易。</p>}
       <p className="sheet-feedback" role="status">{ready && notice}</p>
     </section>
   );

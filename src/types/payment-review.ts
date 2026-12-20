@@ -90,6 +90,8 @@ export type PaymentAction =
   | { type: 'add-candidate'; id: string; meaning: AmountMeaning; cents: number; currency?: string | null; range?: TextRange; label?: string }
   | { type: 'establish-target'; materialId: string }
   | { type: 'assign-material'; materialId: string }
+  /** 用户在核对页明确同意：以指定第一份为范围，将另一份归入同一订单。 */
+  | { type: 'join-materials'; baseMaterialId: string; materialId: string }
   | { type: 'select-amount'; candidateRef: CandidateRef; reason: string }
   | { type: 'confirm-amount' }
   | { type: 'defer-conflict' };

@@ -1,0 +1,44 @@
+.communication-assistant{margin-top:28px;padding:24px;border:1px solid #7cc7c9;border-radius:12px;background:#fff;color:#0b2442;line-height:1.75;min-width:0}
+.communication-heading{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin-bottom:12px}
+.communication-heading>span:first-child{display:grid;place-items:center;background:#e0f2f7;border-radius:8px;width:32px;height:32px;font-size:22px;color:#165670}
+.communication-heading h2{font-size:24px;font-weight:700;line-height:1.4}
+.communication-optional{font-size:12px;color:#516377;padding:1px 8px;border:1px solid #d8e4e9;border-radius:5px}
+.communication-assistant p{overflow-wrap:anywhere}
+.communication-label{display:block;font-size:15px;font-weight:600;margin-top:20px}
+.communication-assistant select{display:block;width:100%;min-height:44px;margin:8px 0 12px;border:1px solid #aabfc9;background:#fff;color:#0b2442;border-radius:8px;padding:8px 12px;font:inherit;font-size:16px}
+.communication-primary,.communication-secondary{min-height:44px;padding:10px 16px;border-radius:8px;font:inherit;font-size:15px;line-height:1.5;font-weight:600;cursor:pointer}
+.communication-primary{background:#1f6f8b;color:#fff;border:1px solid #1f6f8b}
+.communication-secondary{color:#165670;background:#fff;border:1px solid #aabfc9}
+.communication-primary:hover:not(:disabled){background:#165670}
+.communication-secondary:hover:not(:disabled){background:#edf6f7}
+.communication-primary:disabled,.communication-secondary:disabled{opacity:.45;cursor:not-allowed}
+.communication-main{margin-top:16px}
+.communication-muted{font-size:14px;line-height:1.75;color:#516377;margin-top:10px}
+.communication-warning{font-size:14px;line-height:1.75;background:#fffbeb;color:#784a10;border:1px solid #e6d2a4;padding:12px;border-radius:8px;margin-top:12px}
+.communication-result{border-top:1px solid #d8e4e9;margin-top:20px;padding-top:20px;outline:none}
+.communication-result-label{font-size:13px;font-weight:600;color:#165670}
+.communication-draft{white-space:pre-wrap;user-select:text;margin:12px 0 16px;font-size:16px;line-height:1.9;background:#f4f9fa;border-left:3px solid #7cc7c9;padding:14px 16px}
+.communication-copy-feedback{font-size:14px;color:#165670;font-weight:600;margin-top:12px}
+.communication-ai{border-top:1px solid #d8e4e9;margin-top:20px;padding-top:8px}
+.communication-ai>summary{min-height:44px;padding:10px 0;color:#165670;font-size:14px;font-weight:600;cursor:pointer}
+.communication-ai>.communication-secondary{margin-top:12px}
+.communication-pending{background:#e0f2f7;border:1px solid #7cc7c9;border-radius:8px;padding:12px;margin-top:16px;font-size:14px}
+.communication-pending>button{margin-top:10px}
+.communication-assistant :is(button,select,summary):focus-visible,.communication-dialog :is(button,select,summary):focus-visible{outline:3px solid #7cc7c9;outline-offset:3px}
+.communication-dialog-backdrop{position:fixed;inset:0;z-index:100;background:#071b32b3;display:flex;align-items:center;justify-content:center;padding:20px;min-width:0}
+.communication-dialog{display:flex;flex-direction:column;background:#fff;border-radius:12px;box-shadow:0 16px 60px #071b3260;color:#0b2442;width:min(100%,620px);max-height:calc(100dvh - 40px);min-height:0;min-width:0;line-height:1.75}
+.communication-dialog header{padding:22px 24px 16px;border-bottom:1px solid #d8e4e9;flex-shrink:0}
+.communication-dialog header h2{font-size:23px;font-weight:700;line-height:1.4}
+.communication-dialog header p{font-size:14px;margin-top:8px;color:#516377}
+.communication-dialog-scroll{overflow:auto;overscroll-behavior:contain;padding:4px 24px 20px;min-height:0}
+.communication-dialog-scroll h3{font-size:16px;font-weight:700;margin-top:18px;margin-bottom:6px}
+.communication-dialog-scroll p,.communication-dialog-scroll li{font-size:14px;overflow-wrap:anywhere}
+.communication-dialog-scroll ul{padding-left:20px;list-style:disc}
+.communication-dialog-scroll li+li{margin-top:8px}
+.communication-source{color:#516377}
+.communication-privacy{margin-top:20px;padding:12px;background:#f0f6f8;border-radius:8px}
+.communication-privacy+p{margin-top:12px}
+.communication-dialog footer{display:flex;flex-wrap:wrap;gap:12px;padding:16px 24px;border-top:1px solid #d8e4e9;flex-shrink:0}
+@media(max-width:600px){.communication-assistant{padding:18px 16px}.communication-heading h2{font-size:23px}.communication-main{width:100%}.communication-draft{padding:12px;font-size:16px}.communication-dialog-backdrop{padding:12px}.communication-dialog{max-height:calc(100dvh - 24px)}.communication-dialog header{padding:18px 16px 14px}.communication-dialog header h2{font-size:21px}.communication-dialog-scroll{padding:2px 16px 16px}.communication-dialog footer{padding:14px 16px}.communication-dialog footer button{flex:1}}
+@media(max-width:360px){.communication-heading>span:first-child{display:none}.communication-heading{gap:8px}}
+@media print{.communication-assistant,.communication-dialog-backdrop{display:none!important}}

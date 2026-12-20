@@ -259,6 +259,50 @@ export function assessMaterialAssignment(state: PaymentReviewState, id: string):
   };
 }
 
+/**
+ * 就地同单确认的只读预评估。无目标时只在临时状态建立第一份；
+ * 失败不能留下半个当前订单，有目标时不能借此替换目标或其他归属。
+ */
+export function assessMaterialPair(
+  state: PaymentReviewState, baseMaterialId: string, materialId: string,
+): AssignmentAssessment {
+  const base = currentMaterial(state, baseMaterialId);
+  const material = currentMaterial(state, materialId);
+  if (!base || !material || base.id === material.id) {
+    return { status: 'unknown', reasons: [], gaps: ['请明确选择两份仍保留的不同材料。'] };
+  }
+  if (base.identityIssues.length > 0) {
+    return { status: 'contradiction', reasons: base.identityIssues.map(issue => issue.message), gaps: [] };
+  }
+  if (state.target) {
+    if (!base.assigned || !comparableOrder(state.target.identity, base.identity)) {
+      return { status: 'unknown', reasons: [], gaps: ['第一份材料未支持当前订单，请先核对它的归属。'] };
+    }
+    return assessMaterialAssignment(state, materialId);
+  }
+  if (state.standaloneMaterialId && state.standaloneMaterialId !== base.id) {
+    return { status: 'unknown', reasons: [], gaps: ['请以当前单独整理的那份材料为准；切换范围需另行明确操作。'] };
+  }
+  const preview = paymentReducer(state, { type: 'establish-target', materialId: base.id });
+  if (!preview.target) {
+    return { status: 'unknown', reasons: [], gaps: [preview.notice || '请先核对第一份材料的平台和完整订单号。'] };
+  }
+  return assessMaterialAssignment(preview, materialId);
+}
+
+function comparableOrder(target: PaymentIdentity, material: PaymentIdentity): boolean {
+  return !!value(target, 'platform') && !!value(target, 'orderId') &&
+    target.orderId?.complete === true && material.orderId?.complete === true &&
+    identityKeys.every(key => {
+      const left = value(target, key);
+      const right = value(material, key);
+      // 订单身份必须完整；支付线索的缺口不冒充同次支付，
+      // 仍由 comparableMaterial 阻止实付比较。
+      if (key === 'platform' || key === 'orderId') return !!left && !!right && canonical(key, left) === canonical(key, right);
+      return !left || !right || canonical(key, left) === canonical(key, right);
+    });
+}
+
 function comparableMaterial(state: PaymentReviewState, material: TextMaterial): { eligible: boolean; gaps: string[] } {
   if (!state.target || !material.assigned || material.removed) return { eligible: false, gaps: [] };
   const gaps: string[] = [];
@@ -396,6 +440,15 @@ function updateMaterial(
 
 export function paymentReducer(state: PaymentReviewState, action: PaymentAction): PaymentReviewState {
   switch (action.type) {
+    case 'join-materials': {
+      const assessment = assessMaterialPair(state, action.baseMaterialId, action.materialId);
+      if (assessment.status !== 'match') {
+        return { ...state, notice: [...assessment.reasons, ...assessment.gaps].join(' ') };
+      }
+      const base = state.target ? state
+        : paymentReducer(state, { type: 'establish-target', materialId: action.baseMaterialId });
+      return paymentReducer(base, { type: 'assign-material', materialId: action.materialId });
+    }
     case 'select-standalone': {
       const material = currentMaterial(state, action.materialId);
       if (!material || material.identityIssues.length) return { ...state, notice: '请先解决这份材料内部的身份矛盾。' };

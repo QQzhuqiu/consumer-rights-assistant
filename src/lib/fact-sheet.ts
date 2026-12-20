@@ -74,13 +74,10 @@ function sheetRow(transaction: TransactionState, field: ExtractedField): SheetRo
   return { ...row, basis: `本地凭证 · 版本 ${transaction.evidenceVersion} · 对照${basis.fileKind === 'pdf' ? 'PDF' : '截图'}手填` };
 }
 
-export function buildFactSheet(transaction: TransactionState): FactSheet {
+function collectFactSheet(transaction: TransactionState): FactSheet {
   const facts: SheetRow[] = [];
   const memories: SheetRow[] = [];
   const gaps: string[] = [];
-  if (transaction.mode !== 'own') {
-    return { facts, memories, gaps, canExport: false, blockedReason: '示例仅供体验。请新建本人交易后再导出。' };
-  }
 
   const fields = transactionFields(transaction);
   for (const key of Object.keys(supplements) as SheetKey[]) {
@@ -104,5 +101,21 @@ export function buildFactSheet(transaction: TransactionState): FactSheet {
   return {
     facts, memories, gaps, canExport,
     blockedReason: canExport ? null : '请先核对并确认商家、商品或服务、交易日期、金额中的至少一项。先对照一份材料确认一项信息，或单独确认一项本人回忆。',
+  };
+}
+
+/** 正式文件入口始终拒绝示例，不返回可误用于导出的示例行。 */
+export function buildFactSheet(transaction: TransactionState): FactSheet {
+  if (transaction.mode !== 'own') {
+    return { facts: [], memories: [], gaps: [], canExport: false, blockedReason: '示例仅供体验。请新建本人交易后再导出。' };
+  }
+  return collectFactSheet(transaction);
+}
+
+/** 示例只读预览与本人单据使用同一投影；示例即使有行也不能正式导出。 */
+export function buildFactSheetPreview(transaction: TransactionState): FactSheet {
+  const sheet = collectFactSheet(transaction);
+  return transaction.mode === 'own' ? sheet : {
+    ...sheet, canExport: false, blockedReason: '合成示例仅供体验，不能下载、打印或发送。',
   };
 }

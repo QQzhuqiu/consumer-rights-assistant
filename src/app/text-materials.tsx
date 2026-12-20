@@ -107,6 +107,8 @@ export default function TextMaterials({
   editingField,
   locateTarget = null,
   onLocate,
+  onAdded,
+  onNarrative,
 }: {
   state: PaymentReviewState;
   onAction: (action: PaymentAction) => void;
@@ -114,6 +116,8 @@ export default function TextMaterials({
   editingField: boolean;
   locateTarget?: CandidateRef | null;
   onLocate?: (ref: CandidateRef) => void;
+  onAdded?: () => void;
+  onNarrative?: (text: string) => void;
 }) {
   const [title, setTitle] = useState('');
   const [text, setText] = useState('');
@@ -243,25 +247,14 @@ export default function TextMaterials({
   );
 
   return (
-    <section aria-labelledby="text-materials-heading" className="mt-8 rounded-lg border border-ocean-border bg-white p-4 sm:p-5">
-      <h2 id="text-materials-heading" className="text-base font-semibold text-ocean-deep">粘贴订单文字 · 每份原文独立保留</h2>
-      <p className="mt-2 text-sm leading-relaxed text-slate-600">
-        每次新增保留独立材料编号与版本。原文只留在本机；本机规则读取的编号和金额都是候选，
-        由你确认归入当前订单，金额还需在下一步单独核对。
-      </p>
-      {state.target ? (
-        <div className="mt-4 rounded-md border border-ocean-border bg-ocean-soft p-3 text-sm text-ocean-deep">
-          当前订单：{state.target.identity.platform?.value ?? '平台待补充'} · {state.target.identity.orderId?.value ?? '完整订单号待补充'}
-          <p className="mt-1 text-xs">归属与实付确认分开。相似商品、同店或同金额不会让材料自动归入。</p>
-        </div>
-      ) : <p className="mt-3 text-sm text-slate-600">尚未指定当前订单。单份材料即使没有完整单号，也能先到「字段核对」确认店名、商品或日期。实付需另核对平台、完整单号、支付及币种，不以尾号或支付流水代替。</p>}
-      {editingField && <p role="status" className="mt-3 text-sm text-amber-900">有字段正在编辑。请先回到「字段核对」保存或取消修改，再指定当前订单。</p>}
-
+    <section aria-labelledby="text-materials-heading" className="pz-text-materials">
+      <h2 id="text-materials-heading" className="sr-only">粘贴订单原文</h2>
+      {editingField && <p role="status" className="pz-warning">有字段正在编辑，请先保存或取消修改，再新增或指定订单。</p>}
       <form
-        className="mt-4 space-y-3 rounded-md border border-slate-200 bg-ocean-pearl p-3"
+        className="space-y-3"
         onSubmit={(event) => {
           event.preventDefault();
-          if (editing) return;
+          if (editing || editingField) return;
           if (!text.trim()) {
             setError('请先粘贴一份材料的原文。');
             return;
@@ -270,20 +263,30 @@ export default function TextMaterials({
           setTitle('');
           setText('');
           setError('');
+          onAdded?.();
         }}
       >
-        <label className="block text-xs font-medium text-slate-700" htmlFor="text-material-title">材料标题（可不填）</label>
-        <input id="text-material-title" data-testid="text-material-title" className={INPUT} value={title} maxLength={80} onChange={(event) => setTitle(event.target.value)} placeholder="例如：订单详情、支付明细" />
-        <label className="block text-xs font-medium text-slate-700" htmlFor="text-material-text">粘贴这份材料的完整原文</label>
+        <label className="sr-only" htmlFor="text-material-text">粘贴订单原文</label>
         <textarea id="text-material-text" data-testid="text-material-text" className={`${INPUT} min-h-36`} value={text} maxLength={20000} onChange={(event) => setText(event.target.value)} placeholder="保留平台、完整订单号、支付流水、时间、币种及金额含义，缺少的内容可以之后人工补充。" />
-        <button type="submit" data-testid="add-text-material" disabled={editing || !text.trim()} className={PRIMARY}>新增一份文本材料</button>
-        <p className="text-xs leading-relaxed text-slate-500">新增不会替换现有材料，也不会自动归属、确认金额或写入事实陈述。</p>
+        <button type="submit" data-testid="add-text-material" disabled={editing || editingField || !text.trim()} className={`${PRIMARY} pz-main-action`}>核对这份材料</button>
+        <details className="pz-details"><summary>材料标题与粘贴说明（选填）</summary>
+          <label className="block text-sm" htmlFor="text-material-title">材料标题（可不填）</label>
+          <input id="text-material-title" data-testid="text-material-title" className={INPUT} value={title} maxLength={80} onChange={event => setTitle(event.target.value)} placeholder="例如：订单详情、支付明细" />
+          <p className="pz-hint mt-2">每份原文独立保留。新增不会替换已有材料，不自动归属或确认金额。</p>
+        </details>
+        {onNarrative && /客服|快递|还没|我(?:买|说|的)|没有收到/.test(text) && !/平台[：:]|订单号|店铺[：:]|商家[：:]/.test(text) && <div className="pz-info">
+          <p>这是你说的情况吗？可以继续保留为原文，也可以转到自述，追加在已有口述之后。</p>
+          <button type="button" className="pz-text-link" onClick={() => onNarrative(text)}>转到说说情况（保留已有口述）</button>
+        </div>}
       </form>
       {editing && <p role="status" className="mt-3 text-sm text-amber-800">正在编辑一份材料。请先保存或明确取消，再修改其他材料；普通切换步骤会保留草稿。</p>}
       {error && <p role="alert" className="mt-3 text-sm text-red-800">{error}</p>}
       {state.notice && <p role="status" className="mt-3 text-sm text-ocean-deep">{state.notice}</p>}
 
-      <div className="mt-5 space-y-5">
+      <details className="pz-details mt-5" open={editing || !!target || undefined}>
+        <summary>材料与来源（{state.materials.length} 份）</summary>
+        {state.target && <p className="pz-info">当前订单：{state.target.identity.platform?.value} · {state.target.identity.orderId?.value}</p>}
+        <div className="mt-4 space-y-5">
         {state.materials.map((material) => {
           const assessment = assessMaterialAssignment(state, material.id);
           const thisEditor = editor?.materialId === material.id ? editor : null;
@@ -432,7 +435,8 @@ export default function TextMaterials({
             </article>
           );
         })}
-      </div>
+        </div>
+      </details>
     </section>
   );
 }

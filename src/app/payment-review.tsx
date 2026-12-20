@@ -1,6 +1,6 @@
-'use client';
+"use client";
 
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { comparePaymentReview, formatCents } from '@/lib/payment-review';
 import {
   AMOUNT_MEANING_LABELS,
@@ -9,8 +9,9 @@ import {
   type PaymentAction,
   type PaymentReviewState,
 } from '@/types/payment-review';
+import './payment-review.css';
 
-const BUTTON = 'field-action-button rounded-md border border-ocean-border bg-white px-3 py-2 text-sm font-medium text-ocean-deep hover:bg-ocean-soft disabled:cursor-not-allowed disabled:opacity-45';
+const BUTTON = 'field-action-button payment-button';
 
 function sameCandidate(first: CandidateRef | null, second: CandidateRef) {
   return first?.materialId === second.materialId && first.version === second.version && first.candidateId === second.candidateId;
@@ -20,16 +21,18 @@ function CandidateSource({ candidate, onLocate }: { candidate: ComparedCandidate
   const quote = candidate.sentenceRange
     ? candidate.text.slice(candidate.sentenceRange.start, candidate.sentenceRange.end)
     : '';
-  return <>
+  return <div className="payment-source">
     <button
       type="button"
       data-testid={`payment-source-${candidate.materialNumber}-${candidate.id}`}
       onClick={() => onLocate(candidate.ref)}
-      className="mt-1 text-left text-xs font-medium text-ocean-deep underline decoration-ocean-border underline-offset-4"
-    >材料 {candidate.materialNumber} · {candidate.materialTitle} · 版本 {candidate.ref.version} · 查看原文位置</button>
-    {quote ? <blockquote className="mt-2 whitespace-pre-wrap border-l-2 border-ocean-border pl-3 text-xs leading-6 text-slate-700">{quote}</blockquote> : <p className="mt-2 text-xs text-slate-600">人工补充的候选，未记录准确原句；请打开完整原文核对。</p>}
-    <p className="mt-1 text-xs text-slate-500">{candidate.origin === 'manual' ? '人工补充或修正' : '本机规则提取'} · 尚需用户核对</p>
-  </>;
+      className="field-action-button payment-source-link"
+      aria-label={`材料 ${candidate.materialNumber} · ${candidate.materialTitle} · 版本 ${candidate.ref.version} · 查看原文位置`}
+    >材料 {candidate.materialNumber} · 查看原文</button>
+    {quote ? <blockquote className="payment-source-quote" title={quote}>{quote}</blockquote>
+      : <p className="payment-fine">人工补充，未标原句；请回查完整原文。</p>}
+    <p className="payment-origin">版本 {candidate.ref.version} · {candidate.origin === 'manual' ? '人工补充或修正' : '规则提取'}</p>
+  </div>;
 }
 
 export default function PaymentReview({
@@ -38,116 +41,197 @@ export default function PaymentReview({
   onLocate,
   onEditingChange,
   showChoices = true,
+  onDefer,
+  onConfirmed,
 }: {
   state: PaymentReviewState;
   onAction: (action: PaymentAction) => void;
   onLocate: (ref: CandidateRef) => void;
   onEditingChange: (editing: boolean) => void;
   showChoices?: boolean;
+  onDefer?: () => void;
+  onConfirmed?: () => void;
 }) {
+  const idPrefix = useId();
+  const reasonId = `${idPrefix}-payment-reason`;
   const comparison = comparePaymentReview(state);
+  const comparisonBlocked = comparison.blockingGaps.length > 0;
+  // One complete material can remain in totals while another assigned material
+  // leaves the whole comparison blocked. Such totals are read-only references.
+  const choicesEnabled = showChoices && !comparisonBlocked;
   const decision = state.decision;
   const confirmed = decision?.status === 'confirmed';
+  const normalJoinNotice = state.notice === '你已确认材料归属；金额仍需单独核对确认。';
   const [choice, setChoice] = useState<CandidateRef | null>(confirmed ? decision.candidateRef : null);
   const [reason, setReason] = useState(confirmed ? decision.reason : '');
   const selected = comparison.totals.find((candidate) => sameCandidate(choice, candidate.ref));
-  // 初次选择前没有旧实付可误导出，其他已确认项仍能单独保存。
-  const editing = confirmed && (!sameCandidate(choice, decision.candidateRef) || reason.trim() !== decision.reason);
-  useEffect(() => { onEditingChange(editing); }, [editing, onEditingChange]);
-  const headingId = showChoices ? 'payment-review-heading' : 'payment-result-heading';
+  const differenceUnit = comparison.totals[0]?.currency === 'CNY'
+    ? '元' : comparison.totals[0]?.currency ?? '（币种待核对）';
+  // 首次选择不阻止单独保存其他已确认项；旧实付被改动时共用出单/AI阻塞。
+  const editing = !comparisonBlocked && confirmed && (!sameCandidate(choice, decision.candidateRef) || reason.trim() !== decision.reason);
+  useEffect(() => {
+    onEditingChange(editing);
+    return () => onEditingChange(false);
+  }, [editing, onEditingChange]);
+  // 依据失效、重新归入或重新指定时，不沿用组件内的旧选择和理由。
+  const decisionKey = JSON.stringify([state.decisionRevision, decision]);
+  useEffect(() => {
+    setChoice(!comparisonBlocked && decision?.status === 'confirmed' ? decision.candidateRef : null);
+    setReason(!comparisonBlocked && decision?.status === 'confirmed' ? decision.reason : '');
+    // decisionKey covers the stored decision, not local edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [decisionKey, comparisonBlocked]);
+
+  const canConfirm = choicesEnabled && !!selected && (!comparison.conflict || !!reason.trim());
+  function cancelChoice() {
+    setChoice(confirmed ? decision.candidateRef : null);
+    setReason(confirmed ? decision.reason : '');
+  }
+  function defer() {
+    setChoice(null);
+    setReason('');
+    onAction({ type: 'defer-conflict' });
+    onDefer?.();
+  }
+
   return (
-    <section aria-labelledby={headingId} className="mt-8 rounded-lg border border-ocean-border bg-white p-4 sm:p-5">
-      <h2 id={headingId} className="text-base font-semibold text-ocean-deep">{showChoices ? '实付核对 · 归属之后再确认金额' : '实付核对结论与保留记录'}</h2>
-      <p className="mt-2 text-sm leading-relaxed text-slate-600">只比较已明确归入当前订单的材料。先核对同一订单、同一次支付、币种和金额含义，候选不会自动成为事实。</p>
-      {confirmed ? <div data-testid="payment-current-decision" className="mt-4 rounded-md border border-ocean-border bg-ocean-soft p-3">
-        <p className="text-sm font-semibold text-ocean-deep">你已确认的当前整单实付：{formatCents(decision.cents)} {decision.currency}</p>
-        <p className="mt-2 whitespace-pre-wrap text-xs leading-6 text-slate-700">你的核对理由（仅本地保留）：{decision.reason || '无争议的单一实付，未另填理由'}</p>
-        <button type="button" className={`${BUTTON} mt-2 text-xs`} onClick={() => onLocate(decision.candidateRef)}>查看已选金额的原文依据</button>
-        <p className="mt-2 text-xs text-slate-600">这是用户作出的采信结论；其他金额及原文继续保留，不同时作为当前事实。</p>
-      </div> : <div data-testid="payment-pending" className="mt-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-        {state.deferred ? '已暂不处理：以下实付记录保留待核对，尚无已确认金额。' : decision?.status === 'invalidated' ? `旧金额依据已失效：${(decision.invalidatedReason ?? '材料或核对依据发生变化').replace(/[。]+$/, '')}。请重新核对，不能自动采信其他金额。` : '当前实付尚待你明确确认，候选金额不进入已确认事实或 AI 事实输入。'}
+    <section
+      role="region"
+      aria-label={showChoices ? '实付核对' : '实付核对结论与保留记录'}
+      tabIndex={-1}
+      data-payment-focus
+      className="payment-review"
+    >
+      <header className="payment-header">
+        <h2>{comparison.conflict && comparison.differenceCents !== null
+          ? `${comparison.totals.length > 2 ? '这些记录' : '两份记录'}的实付相差 ${formatCents(comparison.differenceCents)} ${differenceUnit}`
+          : showChoices ? '实付核对' : '实付核对记录'}</h2>
+        <p className="payment-description">{comparison.conflict
+          ? '对照原句决定，也可以先不选。'
+          : '只核对已归入当前订单的材料，选择后仍需本人确认。'}</p>
+      </header>
+
+      {decision?.status === 'invalidated' && <p data-testid="payment-pending" className="payment-warning">
+        旧金额依据已失效：{(decision.invalidatedReason ?? '材料或核对依据发生变化').replace(/[。]+$/, '')}。请重新核对，不会自动采信其他金额。
+      </p>}
+      {comparison.blockingGaps.length > 0 && <div className="payment-warning">
+        <h3>比较前还需核对</h3>
+        <ul>{comparison.blockingGaps.map((gap) => <li key={gap}>{gap}</li>)}</ul>
+        <p className="mt-2">以下金额仅供回查原文，暂不能选择或确认。补齐缺口并重新核对后，再选择实付；也可以先预览其他已确认信息。</p>
       </div>}
 
-      {comparison.conflict && <div data-testid="payment-conflict" className="mt-4 rounded-md border border-amber-300 bg-amber-50 p-3">
-        <h3 className="text-sm font-semibold text-amber-950">同一次整单实付出现不同金额</h3>
-        {comparison.differenceCents !== null && <p className="mt-1 text-sm text-amber-900">候选差额：{formatCents(comparison.differenceCents)}。请对照以下原句，先搁置或明确选择；系统不会代你判定哪个正确。</p>}
-      </div>}
-      {comparison.blockingGaps.length > 0 && <div className="mt-4 rounded-md border border-slate-200 bg-slate-50 p-3">
-        <h3 className="text-sm font-medium text-slate-800">比较前还需核对</h3>
-        <ul className="mt-2 list-inside list-disc space-y-1 text-xs leading-6 text-slate-600">{comparison.blockingGaps.map((gap) => <li key={gap}>{gap}</li>)}</ul>
-      </div>}
-      {comparison.gaps.some(gap => !comparison.blockingGaps.includes(gap)) && <div className="mt-3 text-sm text-slate-600">
-        <h3 className="font-medium">其他材料的补充提示（不阻塞当前可比实付确认）</h3>
-        <ul className="mt-2 list-inside list-disc text-xs leading-6">{comparison.gaps.filter(gap => !comparison.blockingGaps.includes(gap)).map(gap => <li key={gap}>{gap}</li>)}</ul>
-      </div>}
-
-      {comparison.totals.length === 0 && <p className="mt-3 text-sm text-slate-600">还没有可比的整单实付；现在可以先确认非金额信息并保存。需要时补包含支付流水、时间、币种的订单详情，再核对归属和实付。</p>}
-      <form className="mt-4" hidden={comparison.totals.length === 0} onSubmit={(event) => {
+      {comparison.totals.length === 0 ? <p className="payment-empty">
+        还没有可比较的整单实付。可以先确认其他信息并保存；需要核对实付时，再补平台、完整单号、支付流水、时间及币种。
+      </p> : <form className="payment-form" onSubmit={(event) => {
         event.preventDefault();
-        if (!showChoices || !selected || (comparison.conflict && !reason.trim()) || comparison.blockingGaps.length > 0) return;
+        if (!canConfirm || !selected) return;
         onAction({ type: 'select-amount', candidateRef: selected.ref, reason: reason.trim() });
         onAction({ type: 'confirm-amount' });
+        onConfirmed?.();
       }}>
-        <fieldset>
-          <legend className="text-sm font-medium text-slate-800">已归入材料中的整单实付候选</legend>
-          {comparison.totals.length ? <ul className="mt-2 grid grid-cols-1 gap-3 lg:grid-cols-2">
-            {comparison.totals.map((candidate) => <li key={`${candidate.ref.materialId}:${candidate.ref.version}:${candidate.id}`} className="min-w-0 rounded-md border border-slate-200 p-3">
-              {showChoices ? <label className="flex cursor-pointer items-start gap-2 text-sm font-semibold text-ocean-deep" htmlFor={`payment-choice-${candidate.materialNumber}-${candidate.id}`}>
-                <input
-                  type="radio" name="payment-amount-choice"
-                  id={`payment-choice-${candidate.materialNumber}-${candidate.id}`} data-testid={`payment-choice-${candidate.materialNumber}-${candidate.id}`}
-                  checked={sameCandidate(choice, candidate.ref)}
-                  onChange={() => setChoice(candidate.ref)}
-                  className="mt-1 accent-ocean-primary"
-                />
-                <span>{formatCents(candidate.cents)} {candidate.currency ?? '币种待核对'} · {AMOUNT_MEANING_LABELS[candidate.meaning]}</span>
-              </label> : <p className="text-sm font-semibold text-ocean-deep">{formatCents(candidate.cents)} {candidate.currency ?? '币种待核对'} · {AMOUNT_MEANING_LABELS[candidate.meaning]}</p>}
+        <fieldset className="payment-candidates">
+          <legend className="sr-only">已归入材料中的整单实付候选</legend>
+          <ul className="payment-totals">
+            {comparison.totals.map((candidate) => <li
+              key={`${candidate.ref.materialId}:${candidate.ref.version}:${candidate.id}`}
+              className={`payment-total ${sameCandidate(choice, candidate.ref) ? 'payment-total-selected' : ''}`}
+            >
+              {choicesEnabled ? <label className="payment-choice" htmlFor={`${idPrefix}-payment-choice-${candidate.materialNumber}-${candidate.id}`}>
+                <span className="payment-choice-label">
+                  <input
+                    type="radio" name={`${idPrefix}-payment-amount-choice`}
+                    id={`${idPrefix}-payment-choice-${candidate.materialNumber}-${candidate.id}`}
+                    data-testid={`payment-choice-${candidate.materialNumber}-${candidate.id}`}
+                    checked={sameCandidate(choice, candidate.ref)}
+                    onChange={() => {
+                      // 理由属于一次明确选择，改到另一项（包括改回）都须重填。
+                      if (!sameCandidate(choice, candidate.ref)) setReason('');
+                      setChoice(candidate.ref);
+                    }}
+                  />
+                  {AMOUNT_MEANING_LABELS[candidate.meaning]}
+                </span>
+                <span className="payment-total-price">
+                  {formatCents(candidate.cents)} <small>{candidate.currency ?? '币种待核对'}</small>
+                </span>
+              </label> : <div><p className="payment-choice-label">{AMOUNT_MEANING_LABELS[candidate.meaning]} · 仅供回查</p>
+                <p className="payment-total-price">{formatCents(candidate.cents)} <small>{candidate.currency ?? '币种待核对'}</small></p></div>}
               <CandidateSource candidate={candidate} onLocate={onLocate} />
-              {confirmed && !sameCandidate(decision.candidateRef, candidate.ref) && <p className="mt-2 text-xs text-amber-800">保留的另一条记录，未作为当前采信金额。</p>}
+              {confirmed && !sameCandidate(decision.candidateRef, candidate.ref) && <p className="payment-origin">另一条保留记录，不是当前采信金额。</p>}
             </li>)}
-          </ul> : <p className="mt-2 text-sm text-slate-500">尚无可核对的整单实付候选。请回到材料步骤补充原文、核对含义并确认归属。</p>}
+          </ul>
         </fieldset>
-        {showChoices && <>
-          <label className="mt-4 block text-xs font-medium text-slate-700" htmlFor="payment-reason">{comparison.conflict ? '我选择这个金额的核对理由（冲突时必填，仅留在本机）' : '核对理由（可不填，单一可比实付仍需本人确认）'}</label>
-          <textarea id="payment-reason" data-testid="payment-reason" value={reason} maxLength={600} onChange={(event) => setReason(event.target.value)} className="mt-1 min-h-24 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus-visible:outline-2 focus-visible:outline-ocean-primary" placeholder="写明你对照了哪些记录，以及为什么采信这一金额。" />
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button type="submit" data-testid="payment-confirm" disabled={!selected || (comparison.conflict && !reason.trim()) || comparison.blockingGaps.length > 0} className="field-action-button rounded-md bg-ocean-primary px-3 py-2 text-sm font-medium text-white hover:bg-ocean-primary-hover disabled:cursor-not-allowed disabled:opacity-45">我已核对，确认所选实付与依据</button>
-            {editing && <button type="button" data-testid="payment-restore" className={BUTTON} onClick={() => {
-              setChoice(decision.candidateRef);
-              setReason(decision.reason);
-            }}>恢复已确认的实付与理由</button>}
-            {comparison.conflict && <button type="button" data-testid="payment-defer" className={BUTTON} onClick={() => onAction({ type: 'defer-conflict' })}>暂不处理，保留待核对</button>}
-          </div>
-          {editing && <p role="status" className="mt-2 text-sm text-amber-900">实付选择或理由已修改。请重新确认或恢复原选择，再保存事实单。</p>}
-          <p className="mt-2 text-xs leading-relaxed text-slate-500">点选候选只是选择草稿。只有明确确认后才进入事实；依据变化后需要重新核对。批量确认不能处理这里的冲突。</p>
-        </>}
-      </form>
 
-      {comparison.channels.length > 0 && <div className="mt-5 rounded-md border border-ocean-border bg-ocean-pearl p-3">
-        <h3 className="text-sm font-medium text-ocean-deep">支付渠道分项 · 不作为第二个整单实付</h3>
-        <ul className="mt-2 space-y-3">{comparison.channels.map((candidate) => <li key={`${candidate.ref.materialId}:${candidate.id}`}>
-          <p className="text-sm text-slate-800">{candidate.label}：{formatCents(candidate.cents)} {candidate.currency ?? '币种待核对'}</p>
+        {choicesEnabled && <>
+          {comparison.conflict && <button
+            type="button"
+            data-testid="payment-defer"
+            className={`${BUTTON} payment-defer`}
+            onClick={defer}
+          >{onDefer ? '先不选金额，预览已确认内容' : '先不选金额，保留待核对'}</button>}
+          {selected && <div className="payment-reason">
+            <label htmlFor={reasonId}>{comparison.conflict ? '你为什么选这条？' : '核对理由（可不填）'}</label>
+            <p className="payment-fine">{comparison.conflict ? '冲突时请写明依据，理由只留在本机。' : '单一候选也需要你明确确认。'}</p>
+            <textarea id={reasonId} data-testid="payment-reason" value={reason} maxLength={600}
+              onChange={(event) => setReason(event.target.value)}
+              placeholder="对照了哪份记录，为什么采用这个金额？" />
+            <div className="payment-actions">
+              <button type="submit" data-testid="payment-confirm" disabled={!canConfirm} className={`${BUTTON} payment-primary`}>我已核对，确认所选实付</button>
+              <button type="button" data-testid={editing ? 'payment-restore' : 'payment-cancel'} className={BUTTON} onClick={cancelChoice}>
+                {editing ? '恢复已确认的实付与理由' : confirmed ? '取消修改' : '取消这次选择'}
+              </button>
+            </div>
+          </div>}
+          {editing && <p role="status" className="payment-warning">实付选择或理由已修改。请重新确认或恢复原选择，再预览事实单或 AI 整理。</p>}
+          {!editing && confirmed ? <div data-testid="payment-current-decision" className="payment-confirmed">
+            已确认整单实付：{formatCents(decision.cents)} {decision.currency}
+            <details><summary>查看已确认的依据与理由</summary>
+              <p className="payment-fine">{decision.reason || '单一可比实付，未另填理由'}</p>
+              <button type="button" className="payment-source-link" onClick={() => onLocate(decision.candidateRef)}>查看已选金额的原文依据</button>
+            </details>
+          </div> : !editing && !normalJoinNotice && <p data-testid="payment-pending" className="payment-fine payment-pending">
+            {state.deferred ? '已先不处理，两个金额仍待核对。' : '点选只是草稿，明确确认后才写入事实。'}
+          </p>}
+        </>}
+      </form>}
+
+      {comparison.gaps.some(gap => !comparison.blockingGaps.includes(gap)) && <details className="payment-details">
+        <summary>其他材料的补充提示</summary>
+        <p className="payment-fine">这些提示不阻塞当前可比较的实付确认。</p>
+        <ul>{comparison.gaps.filter(gap => !comparison.blockingGaps.includes(gap)).map(gap => <li key={gap}>{gap}</li>)}</ul>
+      </details>}
+      {comparison.channels.length > 0 && <details className="payment-details">
+        <summary>支付渠道分项（不作为另一笔整单实付）</summary>
+        <ul className="payment-supporting-list">{comparison.channels.map((candidate) => <li key={`${candidate.ref.materialId}:${candidate.id}`}>
+          <p>{candidate.label}：{formatCents(candidate.cents)} {candidate.currency ?? '币种待核对'}</p>
           <CandidateSource candidate={candidate} onLocate={onLocate} />
         </li>)}</ul>
-        {comparison.channelTotalCents !== null && <p className="mt-3 text-xs leading-6 text-ocean-deep">已核对同支付渠道分项合计 {formatCents(comparison.channelTotalCents)}。{comparison.channelMatchesTotal === true ? '与整单实付候选一致，拆分支付不构成实付冲突。' : comparison.channelMatchesTotal === false ? '与整单实付候选存在差异，请保留原文继续核对。' : '尚无足够信息与整单实付作同口径比较。'}</p>}
-        {comparison.channelGroups.length > 1 && <ul className="mt-3 space-y-1 text-xs leading-6 text-ocean-deep">
+        {comparison.channelTotalCents !== null && <p className="payment-fine">
+          同支付渠道分项合计 {formatCents(comparison.channelTotalCents)}。
+          {comparison.channelMatchesTotal === true ? '与整单实付候选一致。' : comparison.channelMatchesTotal === false ? '与整单实付候选有差异，请继续对照。' : '尚不足以和整单实付作同口径比较。'}
+        </p>}
+        {comparison.channelGroups.length > 1 && <ul className="payment-supporting-list">
           {comparison.channelGroups.map((group) => <li key={group.materialId}>
-            材料 {group.materialNumber} 的支付分项合计 {formatCents(group.totalCents)}，
-            {group.matchesTotal === true ? '与整单实付候选一致。' : group.matchesTotal === false ? '与整单实付候选存在差异，需继续核对。' : '尚无可对照的同口径整单实付。'}
+            材料 {group.materialNumber} 分项合计 {formatCents(group.totalCents)}：
+            {group.matchesTotal === true ? '与整单实付候选一致。' : group.matchesTotal === false ? '与整单实付候选有差异，需继续核对。' : '尚无可对照的整单实付。'}
           </li>)}
-          <li>不同材料的渠道分项分别核对，不跨材料叠加。</li>
+          <li>不同材料的渠道分项分别核对，不跨材料累加。</li>
         </ul>}
-      </div>}
-      {comparison.otherAmounts.some(c => !c.meaning.startsWith('refund-')) && <div className="mt-5">
-        <h3 className="text-sm font-medium text-slate-800">其他金额含义 · 不参与整单实付二选一</h3>
-        <ul className="mt-2 grid grid-cols-1 gap-3 lg:grid-cols-2">{comparison.otherAmounts.filter(c => !c.meaning.startsWith('refund-')).map((candidate) => <li key={`${candidate.ref.materialId}:${candidate.id}`} className="rounded-md border border-slate-200 p-3">
-          <p className="text-sm text-slate-800">{AMOUNT_MEANING_LABELS[candidate.meaning]}：{formatCents(candidate.cents)} {candidate.currency ?? '币种待核对'}</p>
+      </details>}
+      {comparison.otherAmounts.some(c => !c.meaning.startsWith('refund-')) && <details className="payment-details">
+        <summary>其他金额（不参与整单实付选择）</summary>
+        <ul className="payment-supporting-list">{comparison.otherAmounts.filter(c => !c.meaning.startsWith('refund-')).map((candidate) => <li key={`${candidate.ref.materialId}:${candidate.id}`}>
+          <p>{AMOUNT_MEANING_LABELS[candidate.meaning]}：{formatCents(candidate.cents)} {candidate.currency ?? '币种待核对'}</p>
           <CandidateSource candidate={candidate} onLocate={onLocate} />
-          {candidate.meaning === 'refund-request' && <p className="mt-2 text-xs text-amber-800">退款申请不等于已经到账。</p>}
         </li>)}</ul>
-      </div>}
-      {decision?.status === 'invalidated' && <p className="mt-4 text-xs leading-6 text-slate-500">历史选择：{formatCents(decision.cents)} {decision.currency}；原核对理由保留：{decision.reason}。以上不属于当前已确认事实。</p>}
-      {state.notice && <p role="status" className="mt-4 text-sm text-ocean-deep">{state.notice}</p>}
+      </details>}
+      {decision?.status === 'invalidated' && <details className="payment-details">
+        <summary>查看历史选择</summary>
+        <p className="payment-fine">历史金额 {formatCents(decision.cents)} {decision.currency}；理由：{decision.reason || '未另填'}。这些不属于当前已确认事实。</p>
+      </details>}
+      {state.notice && <p role="status" className="payment-fine payment-notice">
+        {normalJoinNotice ? '已归入同一订单，实付需另行确认。' : state.notice}
+      </p>}
     </section>
   );
 }
