@@ -405,6 +405,7 @@ function BuyerWorkspace({ active, home, design, homeVisit, onEnter, onDemo, init
         </details>}
         {!demo && <details className="pz-details mt-5"><summary>用 AI 整理已确认内容（可选）</summary>
           <AISummarySection fields={pendingReview ? fields.map(f => ({ ...f, confirmed: false })) : fields}
+            summaryFacts={pendingReview ? [] : buildFactSheet(transaction).facts}
             active={active && !home && service === 'result'} blockedReason={pendingReview ? REVIEW_HOLDS[pendingReview] : null} userContext={userContext}
             evidenceVersion={revisionKey} onActivity={() => { localWork.current = true; }} />
         </details>}
@@ -418,7 +419,17 @@ function BuyerWorkspace({ active, home, design, homeVisit, onEnter, onDemo, init
       </div>
     </main>
     <footer className="pz-footer">
-      <details><summary><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M12 3 4 6v6c0 4 3 7 8 9 5-2 8-5 8-9V6Z" /><path d="m8 12 3 3 5-6" /></svg>仅本页暂存，刷新会清空 · 材料不自动上传</summary>
+      <details onToggle={(event) => {
+        const details = event.currentTarget;
+        if (!details.open) return;
+        window.requestAnimationFrame(() => {
+          if (!details.open || !details.getClientRects().length) return;
+          const bounds = details.getBoundingClientRect();
+          const revealBottom = Math.min(bounds.bottom, bounds.top + window.innerHeight - 24);
+          const overflow = revealBottom - (window.innerHeight - 12);
+          if (overflow > 0) window.scrollBy({ top: Math.ceil(overflow), behavior: 'auto' });
+        });
+      }}><summary><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M12 3 4 6v6c0 4 3 7 8 9 5-2 8-5 8-9V6Z" /><path d="m8 12 3 3 5-6" /></svg>仅本页暂存，刷新会清空 · 材料不自动上传</summary>
         <p>图片 / PDF 仅在本机预览，不自动读图。AI 仅在你查看发送范围并明确确认后发送少量文字；单据不含沟通稿、原文、单号、流水、个人陈述或 AI 摘要。分享前请检查个人信息，保留原始凭证。输出仅供参考，不替代专业法律意见。</p></details>
     </footer>
     {active && resetOpen && <TransactionReplaceDialog mode="own" onConfirm={onReset} onCancel={cancelReset} />}

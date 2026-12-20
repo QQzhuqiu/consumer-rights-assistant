@@ -155,8 +155,8 @@ test('搁置与选定只改变实付投影，文件和AI事实不夹原文、理
   assert.match(buildFactSheet(deferred).gaps.join(''), /实付金额待核对/);
   const selected = choose168(joined);
   assert.deepEqual(buildFactSheet(selected).facts.map(row => row.value), ['栀子灯具店', '168.00 CNY']);
-  const ai = buildAISummaryInput(transactionFields(selected), selected.userContext, {});
-  assert.deepEqual(ai.confirmedFields.map(field => field.value), ['栀子灯具店', '168.00']);
+  const ai = buildAISummaryInput(transactionFields(selected), selected.userContext, {}, buildFactSheet(selected).facts);
+  assert.deepEqual(ai.confirmedFields.map(field => field.value), ['栀子灯具店', '168.00 CNY']);
   assert.doesNotMatch(JSON.stringify([buildFactSheet(selected), ai]), /158|10\.00|YL1218|LK1218|订单页写的|整单实付总额/);
 });
 

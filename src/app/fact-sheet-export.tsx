@@ -96,9 +96,11 @@ export default function FactSheetExport({ transaction, pending, onReview, recove
       <div className="sheet-tools">
         <div>
           <h2 id="sheet-heading">事实单预览</h2>
-          <p>{ready
-            ? `有材料依据 ${sheet.facts.length} 项　本人回忆 ${sheet.memories.length} 项`
-            : '确认内容后，可在本机保存一份副本。'}</p>
+          <p>{demo
+            ? '合成示例仅供预览。返回「整理我的材料」，确认本人内容后即可保存。'
+            : ready
+              ? `有材料依据 ${sheet.facts.length} 项　本人回忆 ${sheet.memories.length} 项`
+              : '确认内容后，可在本机保存一份副本。'}</p>
         </div>
         <div className="sheet-actions">
           <button className="field-action-button" type="button" data-testid="fact-sheet-download"

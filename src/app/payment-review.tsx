@@ -27,7 +27,7 @@ function CandidateSource({ candidate, onLocate }: { candidate: ComparedCandidate
       data-testid={`payment-source-${candidate.materialNumber}-${candidate.id}`}
       onClick={() => onLocate(candidate.ref)}
       className="field-action-button payment-source-link"
-      aria-label={`材料 ${candidate.materialNumber} · ${candidate.materialTitle} · 版本 ${candidate.ref.version} · 查看原文位置`}
+      aria-label={`材料 ${candidate.materialNumber} · 查看原文（${candidate.materialTitle}，版本 ${candidate.ref.version}）`}
     >材料 {candidate.materialNumber} · 查看原文</button>
     {quote ? <blockquote className="payment-source-quote" title={quote}>{quote}</blockquote>
       : <p className="payment-fine">人工补充，未标原句；请回查完整原文。</p>}

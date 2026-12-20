@@ -13,6 +13,8 @@ import {
   projectionRevisionKey,
 } from '@/lib/payment-review';
 import { buildAISummaryInput } from '@/lib/ai-summary-input';
+import { buildFactSheet } from '@/lib/fact-sheet';
+import { createTransaction } from '@/lib/transaction-state';
 import { buildUserPrompt, validateAISummaryInput } from '@/lib/ai-summary-prompt';
 import { createSummaryRequestState, runGuardedSummaryRequest } from '@/lib/summary-request-state';
 import type { CandidateRef, PaymentReviewState } from '@/types/payment-review';
@@ -324,8 +326,9 @@ test('身份与候选允许人工补全，注明manual，无原文定位时不�
 test('当前唯一确认金额进入builder/校验/prompt，原文编号与选择理由不发送', () => {
   const reason = '只保留在本地的选择理由秘密';
   const state = confirm(firstOrder(), 'order', reason);
-  const input = buildAISummaryInput([effectivePaymentField(state)], EMPTY_USER_CASE_CONTEXT, {});
-  assert.deepEqual(input.confirmedFields.map((field) => [field.value, field.sourceKind]), [['377.00', 'rule-text']]);
+  const facts = buildFactSheet({ ...createTransaction('own', 1), paymentReview: state }).facts;
+  const input = buildAISummaryInput([effectivePaymentField(state)], EMPTY_USER_CASE_CONTEXT, {}, facts);
+  assert.deepEqual(input.confirmedFields.map((field) => [field.value, field.sourceKind]), [['377.00 CNY', 'rule-text']]);
   const validated = validateAISummaryInput(input);
   assert.equal(validated.ok, true);
   if (!validated.ok) throw new Error('Expected valid input');

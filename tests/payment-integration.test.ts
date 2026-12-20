@@ -4,6 +4,7 @@ import { buildAISummaryInput, summarySnapshotKey } from '@/lib/ai-summary-input'
 import { generateAnalysisInput } from '@/lib/analysis-input';
 import { validateAISummaryInput, buildUserPrompt } from '@/lib/ai-summary-prompt';
 import { projectionRevisionKey } from '@/lib/payment-review';
+import { buildFactSheet } from '@/lib/fact-sheet';
 import {
   createTransaction,
   updateTransactionPayment,
@@ -47,10 +48,10 @@ test('指定当前订单后统一金额投影接管事实，原字段和批量�
   state = chooseFirst(state);
   const fields = transactionFields(state);
   assert.deepEqual(generateAnalysisInput(fields).confirmedFields.filter((field) => field.key === 'amount').map((field) => field.value), ['137.45']);
-  const input = buildAISummaryInput(fields, state.userContext, {});
+  const input = buildAISummaryInput(fields, state.userContext, {}, buildFactSheet(state).facts);
   const validated = validateAISummaryInput(JSON.parse(JSON.stringify(input)));
   assert.equal(validated.ok, true);
-  assert.deepEqual(input.confirmedFields.filter((field) => field.key === 'amount').map((field) => [field.value, field.sourceKind]), [['137.45', 'rule-text']]);
+  assert.deepEqual(input.confirmedFields.filter((field) => field.key === 'amount').map((field) => [field.value, field.sourceKind]), [['137.45 CNY', 'rule-text']]);
   assert.doesNotMatch(JSON.stringify(input), /899|999|ML2026|PAY2026|local-a|原文A|人工核对的本地理由/);
   if (validated.ok) assert.match(buildUserPrompt(validated.input), /137\.45.*规则提取文本/);
 });
@@ -64,16 +65,16 @@ test('归入冲突或搁置后，所有事实输入均不引用旧金额；选�
   const fields = transactionFields(state);
   assert.equal(fields.find((field) => field.key === 'amount')!.value, '137.45');
   assert.equal(generateAnalysisInput(fields).confirmedFields.some((field) => field.key === 'amount'), false);
-  assert.equal(buildAISummaryInput(fields, state.userContext, {}).confirmedFields.some((field) => field.key === 'amount'), false);
+  assert.equal(buildAISummaryInput(fields, state.userContext, {}, buildFactSheet(state).facts).confirmedFields.some((field) => field.key === 'amount'), false);
   state = chooseFirst(state);
-  assert.equal(buildAISummaryInput(transactionFields(state), state.userContext, {}).confirmedFields.filter((field) => field.key === 'amount').length, 1);
+  assert.equal(buildAISummaryInput(transactionFields(state), state.userContext, {}, buildFactSheet(state).facts).confirmedFields.filter((field) => field.key === 'amount').length, 1);
   assert.equal(state.paymentReview.materials.filter((material) => material.assigned).length, 2);
 });
 
 test('无关待分配材料不使摘要失效，选中依据同值替换必须撤回确认并改变本地快照', () => {
   let state = chooseFirst(withTarget());
   const snapshot = (current: TransactionState) => summarySnapshotKey(
-    buildAISummaryInput(transactionFields(current), current.userContext, {}),
+    buildAISummaryInput(transactionFields(current), current.userContext, {}, buildFactSheet(current).facts),
     projectionRevisionKey(current.paymentReview),
   );
   const before = snapshot(state);

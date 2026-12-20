@@ -45,6 +45,7 @@ import {
   buildLocalSummary,
 } from '@/lib/ai-summary-local';
 import { buildAISummaryInput, summarySnapshotKey } from '@/lib/ai-summary-input';
+import type { SheetRow } from '@/lib/fact-sheet';
 import {
   createSummaryRequestState,
   runGuardedSummaryRequest,
@@ -64,6 +65,8 @@ import AISummaryConfirmDialog from './ai-summary-confirm-dialog';
 type AISummarySectionProps = {
   /** 页面上的凭证字段（只读取，绝不写回）。 */
   fields: ExtractedField[];
+  /** 正式事实单投影，只用于保留已确认实付的含义和币种；依据不进入请求。 */
+  summaryFacts?: readonly SheetRow[];
   /** 页面上的用户陈述（只读取，绝不写回）。 */
   userContext: UserCaseContext;
   /** 仅供本机判断凭证是否已更换或移除，绝不进入请求。 */
@@ -129,6 +132,7 @@ function readResult(value: unknown): AISummaryResult | null {
 
 export default function AISummarySection({
   fields,
+  summaryFacts,
   userContext,
   evidenceVersion,
   onActivity,
@@ -157,8 +161,8 @@ export default function AISummarySection({
   >({});
 
   const input = useMemo(
-    () => buildAISummaryInput(fields, userContext, selectedKeys),
-    [fields, userContext, selectedKeys],
+    () => buildAISummaryInput(fields, userContext, selectedKeys, summaryFacts),
+    [fields, userContext, selectedKeys, summaryFacts],
   );
   const inputKey = summarySnapshotKey(input, `${evidenceVersion}:${blockedReason ?? 'ready'}`);
   const requestStateRef = useRef<SummaryRequestState | null>(null);

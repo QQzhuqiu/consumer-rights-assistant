@@ -473,8 +473,17 @@ export function paymentReducer(state: PaymentReviewState, action: PaymentAction)
         ...parseTextMaterial(material.id, material.number, action.title, action.text, material.version + 1),
         history: [...material.history, revisionSnapshot(material)],
       }), '原文已替换为新版本，归属及相关确认需重新核对；旧版本保留在本机。');
-    case 'remove-material':
-      return updateMaterial(state, action.id, (material) => ({ ...material, assigned: false, removed: true }), '材料已移除，相关已确认实付已撤销，旧记录保留。');
+    case 'remove-material': {
+      const confirmedBefore = effectivePaymentField(state).confirmed;
+      const next = updateMaterial(state, action.id, (material) => ({ ...material, assigned: false, removed: true }), '材料已移除，旧记录保留。');
+      if (next === state || !confirmedBefore) return next;
+      return {
+        ...next,
+        notice: effectivePaymentField(next).confirmed
+          ? '材料已移除；当前已确认实付不变，旧记录保留。'
+          : '材料已移除，已确认实付已失效，请重新核对；旧记录保留。',
+      };
+    }
     case 'unassign-material':
       return updateMaterial(state, action.id, (material) => ({ ...material, assigned: false }), '已撤回归属；不会自动采信另一金额。');
     case 'correct-identity': {
