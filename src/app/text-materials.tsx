@@ -109,6 +109,7 @@ export default function TextMaterials({
   onLocate,
   onAdded,
   onNarrative,
+  onDraftChange,
 }: {
   state: PaymentReviewState;
   onAction: (action: PaymentAction) => void;
@@ -118,9 +119,11 @@ export default function TextMaterials({
   onLocate?: (ref: CandidateRef) => void;
   onAdded?: () => void;
   onNarrative?: (text: string) => void;
+  onDraftChange?: (hasDraft: boolean) => void;
 }) {
   const [title, setTitle] = useState('');
   const [text, setText] = useState('');
+  useEffect(() => { onDraftChange?.(!!title.trim() || !!text.trim()); }, [title, text, onDraftChange]);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [error, setError] = useState('');
   const selectionInputRef = useRef<HTMLTextAreaElement | null>(null);

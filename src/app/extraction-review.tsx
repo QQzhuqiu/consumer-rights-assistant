@@ -175,6 +175,7 @@ type ExtractionReviewProps = {
   orderIdConflict: boolean;
   onReviewOrderField: (key: ExtractionFieldKey) => void;
   onEditingChange: (editing: boolean) => void;
+  onDraftChange?: (hasDraft: boolean) => void;
   /** 从材料页或结果待办直达一个字段，保留已有编辑草稿。 */
   editRequest?: { key: ExtractionFieldKey; revision: number; memory?: boolean };
 };
@@ -189,6 +190,7 @@ export default function ExtractionReview({
   orderIdConflict,
   onReviewOrderField,
   onEditingChange,
+  onDraftChange,
   editRequest,
 }: ExtractionReviewProps) {
   const meta = getFixtureMeta();
@@ -204,6 +206,7 @@ export default function ExtractionReview({
   useEffect(() => { onEditingChange(editingKey !== null); }, [editingKey, onEditingChange]);
   /** 编辑态下的草稿文本。取消编辑时直接丢弃，不影响字段状态。 */
   const [draftValue, setDraftValue] = useState('');
+  useEffect(() => { onDraftChange?.(editingKey !== null && !!draftValue.trim()); }, [draftValue, editingKey, onDraftChange]);
   // undefined 表示保留原依据；材料选择保存当时的 id，不能随新文件自动换绑。
   const [draftBasis, setDraftBasis] = useState<FieldBasis | undefined>(undefined);
   useEffect(() => {

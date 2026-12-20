@@ -15,10 +15,11 @@ const keys: { key: ExtractionFieldKey; label: string }[] = [
   { key: 'merchantName', label: '商家名称' }, { key: 'itemName', label: '商品/服务名称' }, { key: 'transactionDate', label: '交易日期' },
 ];
 
-export function NarrativeIntake({ value, onChange, onContinue, onAction, onScenarioChange, paymentContext }: {
+export function NarrativeIntake({ value, onChange, onContinue, onAction, onScenarioChange, paymentContext, request }: {
   value: string; onChange: (value: string) => void; onContinue: () => void;
   onAction?: (action: GuidanceAction) => void; onScenarioChange?: (scenario: BuyerScenario) => void;
   paymentContext?: GuidancePaymentContext;
+  request?: { revision: number; scenario?: BuyerScenario };
 }) {
   const [shown, setShown] = useState(false);
   const [ended, setEnded] = useState(false);
@@ -32,13 +33,22 @@ export function NarrativeIntake({ value, onChange, onContinue, onAction, onScena
   const choose = (scenario: BuyerScenario) => {
     setSelected(scenario); setSubmitted(value); setShown(true); setEnded(false); onScenarioChange?.(scenario);
   };
+  const consumedRequest = useRef<number | null>(null);
+  useEffect(() => {
+    if (!request || consumedRequest.current === request.revision) return;
+    consumedRequest.current = request.revision;
+    setSelected(request.scenario ?? detectBuyerScenarios(value)[0]);
+    setSubmitted(value); setShown(true); setEnded(false);
+    onScenarioChange?.(request.scenario ?? detectBuyerScenarios(value)[0]);
+  }, [request, value, onScenarioChange]);
   const act = (action: GuidanceAction) => { if (onAction) onAction(action); else onContinue(); };
   useEffect(() => {
     if (!displayAdvice) return;
     const frame = requestAnimationFrame(() => {
       const element = adviceRef.current;
       element?.focus({ preventScroll: true });
-      if (element) window.scrollTo({ top: Math.max(0, element.getBoundingClientRect().top + scrollY - 24), behavior: 'instant' });
+      const navigation = element?.closest('.pz-workspace')?.querySelector('.pz-service-nav');
+      if (element) window.scrollTo({ top: Math.max(0, element.getBoundingClientRect().top + scrollY - (navigation?.getBoundingClientRect().height ?? 0) - 20), behavior: 'instant' });
     });
     return () => cancelAnimationFrame(frame);
   }, [displayAdvice]);

@@ -14,6 +14,7 @@ node_modules/
 
 .next/
 .next-pz06*/
+.next-pz08*/
 out/
 dist/
 build/

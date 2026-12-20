@@ -1,14 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { changeTransactionMaterial, confirmOrderField, confirmReviewedFields, createDemoTransaction, createTransaction,
-  hasOrderIdConflict, hasTransactionContent, transactionFields, updateTransactionFields, updateTransactionPayment,
+  hasOrderIdConflict, transactionFields, updateTransactionFields, updateTransactionPayment,
   type TransactionState } from '@/lib/transaction-state';
 import { comparePaymentReview, projectionRevisionKey } from '@/lib/payment-review';
 import { buildFactSheet, buildFactSheetPreview } from '@/lib/fact-sheet';
 import { resultOverview, type ResultTask } from '@/lib/result-overview';
 import { REVIEW_HOLDS, reviewHold } from '@/lib/review-hold';
 import { buildRefundReview } from '@/lib/refund-review';
+import { hasBuyerProgress } from '@/lib/workspace-progress';
 import { canUseTextMaterial, textFieldSuggestions } from '@/lib/text-field-review';
 import type { BuyerScenario, GuidanceAction } from '@/lib/buyer-guidance';
 import type { CommunicationIntent } from '@/types/communication';
@@ -31,7 +32,12 @@ import AISummarySection from './ai-summary-result';
 import CommunicationAssistant from './communication-assistant';
 import FactTimeline from './fact-timeline';
 import MaterialChecklist from './material-checklist';
+import HomeDesigns from './home-designs';
+import { ServiceIcon } from './service-icon';
+import AppearanceControls from './appearance-controls';
+import { resolveTheme, type Design, type ThemePreference } from '@/lib/appearance';
 import './buyer-workspace.css';
+import './appearance.css';
 
 type Service = 'story' | 'materials' | 'fields' | 'result';
 type InputKind = 'text' | 'file';
@@ -43,35 +49,37 @@ const SCENARIO_INTENTS: Record<BuyerScenario, CommunicationIntent> = {
   refund: 'refund-progress', delivery: 'delivery-status', quality: 'product-issue', payment: 'payment-check', general: 'general',
 };
 
-function ServiceIcon({ service }: { service: Service }) {
-  return <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {service === 'story' ? <path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2Zm3 5h8M8 13h5" />
-      : service === 'materials' ? <><path d="M4 7V4h6l2 3h8v13H4Z" /><path d="M8 11h8m-8 4h5" /></>
-      : service === 'fields' ? <><path d="M5 3h14v18H5Zm3 5 1.5 1.5L12 7m1 2h3M8 15l1.5 1.5L12 14m1 2h3" /></>
-      : <><path d="M6 3h9l4 4v14H6Zm9 0v5h4M9 12h7m-7 4h5" /></>}
-  </svg>;
-}
-
 /** Own and demo remain separate mounted trees; files, drafts and requests never cross. */
 export default function HomePage() {
   const [demo, setDemo] = useState(false);
   const [demoOpened, setDemoOpened] = useState(false);
   const [ownId, setOwnId] = useState(1);
-  const openDemo = () => { setDemoOpened(true); setDemo(true); window.scrollTo(0, 0); };
-  const returnOwn = () => { setDemo(false); window.scrollTo(0, 0); };
-  return <div id="pz-app" className="app-shell min-h-screen">
-    <header className="pz-brandbar">
-      <div className="pz-brand"><span aria-hidden="true" className="pz-mark">明</span><span>凭证明白</span></div>
-      {demo ? <span className="text-sm text-white">合成示例</span>
-        : <button type="button" className="pz-header-link" onClick={openDemo}>试用示例</button>}
-    </header>
-    <BuyerWorkspace key={`own-${ownId}`} active={!demo} initial={() => createTransaction('own', ownId)} onReset={() => setOwnId(id => id + 1)} />
-    {demoOpened && <BuyerWorkspace active={demo} initial={() => createDemoTransaction(-1)} onReset={returnOwn} onReturnOwn={returnOwn} />}
+  const [home, setHome] = useState(true);
+  const [homeVisit, setHomeVisit] = useState(0);
+  const [design, setDesign] = useState<Design>('C');
+  const [theme, setTheme] = useState<ThemePreference>('auto');
+  const [collapsed, setCollapsed] = useState(false);
+  const ownWasHome = useRef(true);
+  const appearance = resolveTheme(design, theme);
+  useLayoutEffect(() => { document.documentElement.dataset.pzTheme = appearance; }, [appearance]);
+  const goHome = () => { setDemo(false); setHome(true); setHomeVisit(v => v + 1); window.scrollTo(0, 0); };
+  const changeDesign = (next: Design) => { setDesign(next); goHome(); };
+  const openDemo = () => { ownWasHome.current = home; setDemoOpened(true); setDemo(true); setHome(false); window.scrollTo(0, 0); };
+  const returnOwn = () => { setDemo(false); setHome(ownWasHome.current); if (ownWasHome.current) setHomeVisit(v => v + 1); window.scrollTo(0, 0); };
+  return <div id="pz-app" className="app-shell min-h-screen" data-appearance={appearance} data-home-design={design} data-home-visible={home && !demo ? 'true' : 'false'}>
+    <AppearanceControls design={design} onDesignChange={changeDesign} theme={theme} onThemeChange={setTheme}
+      collapsed={collapsed} onCollapsedChange={setCollapsed} onHome={goHome} onDemo={openDemo} demo={demo} homeVisible={home && !demo} />
+    <BuyerWorkspace key={`own-${ownId}`} active={!demo} home={home} design={design} homeVisit={homeVisit}
+      onEnter={() => setHome(false)} onDemo={openDemo} initial={() => createTransaction('own', ownId)}
+      onReset={() => { setOwnId(id => id + 1); setHome(true); setHomeVisit(v => v + 1); }} />
+    {demoOpened && <BuyerWorkspace active={demo} home={false} design={design} homeVisit={0} onEnter={() => setHome(false)}
+      onDemo={openDemo} initial={() => createDemoTransaction(-1)} onReset={returnOwn} onReturnOwn={returnOwn} />}
   </div>;
 }
 
-function BuyerWorkspace({ active, initial, onReset, onReturnOwn }: {
-  active: boolean; initial: () => TransactionState; onReset: () => void; onReturnOwn?: () => void;
+function BuyerWorkspace({ active, home, design, homeVisit, onEnter, onDemo, initial, onReset, onReturnOwn }: {
+  active: boolean; home: boolean; design: Design; homeVisit: number; onEnter: () => void; onDemo: () => void;
+  initial: () => TransactionState; onReset: () => void; onReturnOwn?: () => void;
 }) {
   const [transaction, setTransaction] = useState(initial);
   const { mode, material, userContext, paymentReview } = transaction;
@@ -87,6 +95,9 @@ function BuyerWorkspace({ active, initial, onReset, onReturnOwn }: {
   const [checkingFile, setCheckingFile] = useState(false);
   const [editingQuick, setEditingQuick] = useState(false);
   const [editingTextFact, setEditingTextFact] = useState(false);
+  const [textDraft, setTextDraft] = useState(false);
+  const [manualDraft, setManualDraft] = useState(false);
+  const [intakeRequest, setIntakeRequest] = useState<{revision: number; scenario?: BuyerScenario}>();
   const [locateTarget, setLocateTarget] = useState<CandidateRef | null>(null);
   const [fullReviewOpen, setFullReviewOpen] = useState(false);
   const [manualRequest, setManualRequest] = useState<{key: ExtractionFieldKey; revision: number; memory?: boolean}>();
@@ -98,6 +109,7 @@ function BuyerWorkspace({ active, initial, onReset, onReturnOwn }: {
   const workspaceRef = useRef<HTMLDivElement>(null);
   const consumedFocus = useRef(-1);
   const localWork = useRef(false);
+  const hasProgress = hasBuyerProgress(transaction, [textDraft, manualDraft, editingQuick, editingMaterial, editingTextFact, editingPayment]);
   const pendingReview = reviewHold({ checking: checkingFile, material: editingMaterial,
     field: editingField || editingQuick || editingTextFact, payment: editingPayment });
   const sheet = buildFactSheetPreview(transaction);
@@ -113,6 +125,23 @@ function BuyerWorkspace({ active, initial, onReset, onReturnOwn }: {
   const navigate = useCallback((next: Service, key = 'heading') => {
     setService(next); setFocus(previous => ({ key, revision: previous.revision + 1 }));
   }, []);
+  const directService = (next: Service) => {
+    const nav = workspaceRef.current?.querySelector<HTMLElement>('.pz-service-nav');
+    const origin = workspaceRef.current?.querySelector<HTMLElement>('[data-service-origin]');
+    const navTop = origin ? origin.getBoundingClientRect().top + window.scrollY : 0;
+    const wasDeep = nav ? window.scrollY > navTop : false;
+    setService(next);
+    setFocus(previous => ({ key: 'none', revision: previous.revision + 1 }));
+    if (wasDeep) requestAnimationFrame(() => {
+      window.scrollTo({ top: Math.max(0, navTop), behavior: 'instant' });
+    });
+  };
+  const enterService = (next: Service) => { onEnter(); navigate(next, 'heading'); };
+  const helpFromHome = (chosen?: BuyerScenario) => {
+    onEnter(); setService('story');
+    setIntakeRequest(previous => ({revision: (previous?.revision ?? 0) + 1, scenario: chosen}));
+    setFocus(previous => ({key: 'none', revision: previous.revision + 1}));
+  };
   const changeInput = (kind: InputKind) => { setInputKind(kind); navigate('materials', 'input'); };
   const openManual = (key: ExtractionFieldKey = 'merchantName', memory = false) => {
     setFullReviewOpen(true);
@@ -120,7 +149,7 @@ function BuyerWorkspace({ active, initial, onReset, onReturnOwn }: {
     navigate('materials', 'manual');
   };
   useEffect(() => {
-    if (!active || focus.key === 'none' || consumedFocus.current === focus.revision) return;
+    if (!active || home || focus.key === 'none' || consumedFocus.current === focus.revision) return;
     const frame = requestAnimationFrame(() => {
       // Changing a material tab is not a new page-navigation request.
       consumedFocus.current = focus.revision;
@@ -138,17 +167,18 @@ function BuyerWorkspace({ active, initial, onReset, onReturnOwn }: {
       const element = root?.querySelector<HTMLElement>(selector);
       const target = element ?? root?.querySelector<HTMLElement>('[data-pz-heading]');
       target?.focus({ preventScroll: true });
-      if (target) window.scrollTo({ top: Math.max(0, target.getBoundingClientRect().top + window.scrollY - (demo ? 94 : 20)), behavior: 'instant' });
+      const navHeight = root?.querySelector<HTMLElement>('.pz-service-nav')?.getBoundingClientRect().height ?? 0;
+      if (target) window.scrollTo({ top: Math.max(0, target.getBoundingClientRect().top + window.scrollY - navHeight - (demo ? 82 : 20)), behavior: 'instant' });
     });
     return () => cancelAnimationFrame(frame);
-  }, [active, demo, focus, inputKind, service]);
+  }, [active, home, demo, focus, inputKind, service]);
   const wasActive = useRef(active);
   useEffect(() => {
     if (active && !wasActive.current) setFocus(previous => ({ key: service === 'story' ? 'input' : 'heading', revision: previous.revision + 1 }));
     wasActive.current = active;
   }, [active, service]);
   useEffect(() => {
-    if (!active) return;
+    if (!active || home) return;
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       const target = event.target;
@@ -157,7 +187,7 @@ function BuyerWorkspace({ active, initial, onReset, onReturnOwn }: {
     };
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
-  }, [active, navigate, service]);
+  }, [active, home, navigate, service]);
   const setFields: Dispatch<SetStateAction<ExtractedField[]>> = useCallback(action => {
     setTransaction(previous => updateTransactionFields(previous, typeof action === 'function' ? action(previous.fields) : action));
   }, []);
@@ -221,18 +251,25 @@ function BuyerWorkspace({ active, initial, onReset, onReturnOwn }: {
     }
     else openManual(task.key === 'editing' ? 'merchantName' : task.key, true);
   };
-  const reset = () => { if (hasTransactionContent(transaction) || localWork.current) setResetOpen(true); else onReset(); };
+  const reset = () => { if (hasProgress) setResetOpen(true); else onReset(); };
   const cancelReset = useCallback(() => setResetOpen(false), []);
   const heading = service === 'story' ? '你遇到了什么问题？' : service === 'materials' ? (demo ? '回查合成原文' : '把手边材料放在这里')
     : service === 'fields' ? '核对有把握的信息' : '带走一份能用的结果';
   return <div hidden={!active} className={`pz-workspace${active ? ' pz-active-workspace' : ''}`} ref={workspaceRef}
     onInputCapture={() => { localWork.current = true; }} onChangeCapture={() => { localWork.current = true; }}>
-    <main className="pz-stage">
+    {!demo && <div hidden={!home} className="pz-home-container"><HomeDesigns design={design} story={userContext.incidentDescription}
+      onStoryChange={value => setUserContext(previous => ({...previous, incidentDescription: value}))}
+      hasProgress={hasProgress} lastService={service} visitKey={homeVisit}
+      onService={enterService} onPaste={() => { onEnter(); changeInput('text'); }}
+      onFile={() => { onEnter(); changeInput('file'); }} onHelp={() => helpFromHome()}
+      onScenario={helpFromHome} onResume={() => enterService(service)} onReset={reset} onDemo={onDemo} /></div>}
+    <main className="pz-stage" hidden={home}>
       {demo && <div className="pz-demo-label" role="status"><span>合成示例 · 店名预置确认</span>
         <button type="button" className="pz-text-link" onClick={onReturnOwn}>整理我的材料</button></div>}
+      <div data-service-origin aria-hidden="true" />
       <nav className="pz-service-nav" aria-label="常用服务">
         {SERVICES.map(item => <button type="button" key={item.key} aria-current={service === item.key ? 'page' : undefined}
-          onClick={() => navigate(item.key)}><ServiceIcon service={item.key} /><span>{item.label}</span></button>)}
+          onClick={() => directService(item.key)}><ServiceIcon service={item.key} /><span>{item.label}</span></button>)}
       </nav>
       <h1 data-pz-heading tabIndex={-1} className="pz-heading">{heading}</h1>
       <div data-pz-panel="story" hidden={service !== 'story'}>
@@ -240,6 +277,7 @@ function BuyerWorkspace({ active, initial, onReset, onReturnOwn }: {
           <button type="button" className="pz-text-link" onClick={() => navigate('fields', 'payment')}>查看示例冲突</button></div> : <>
           <p className="pz-intro">理清消费纠纷，找到下一步和沟通方式。</p>
           <NarrativeIntake value={userContext.incidentDescription} onContinue={() => changeInput('text')}
+            request={intakeRequest}
             onChange={value => setUserContext(previous => ({ ...previous, incidentDescription: value }))}
             onAction={guidanceAction} onScenarioChange={setScenario}
             paymentContext={{materials: liveMaterials.length, hasConflict: comparison.conflict,
@@ -278,6 +316,7 @@ function BuyerWorkspace({ active, initial, onReset, onReturnOwn }: {
           </div>
           <div hidden={inputKind !== 'text'}>
             <TextMaterials state={paymentReview} onAction={onPaymentAction} locateTarget={locateTarget}
+              onDraftChange={setTextDraft}
               onEditingChange={setEditingMaterial} editingField={editingField || editingTextFact || editingQuick}
               onAdded={() => { setFieldRecovery(null); navigate('fields', liveMaterials.length ? 'association' : 'text-review'); }} onNarrative={transferNarrative} />
             {transferNotice && <div className="pz-warning" role="status"><p>{transferNotice}</p>
@@ -294,6 +333,7 @@ function BuyerWorkspace({ active, initial, onReset, onReturnOwn }: {
             onToggle={event => setFullReviewOpen(event.currentTarget.open)}>
             <summary>对照手填、修改或撤销确认</summary>
             <ExtractionReview fields={fields} onFieldsChange={setFields} mode="own" material={material}
+              onDraftChange={setManualDraft}
               amountManaged={!!paymentReview.target} onEditingChange={setEditingField} orderReviewKeys={transaction.orderReviewKeys}
               orderIdConflict={hasOrderIdConflict(transaction)} onReviewOrderField={key => setTransaction(previous => confirmOrderField(previous, key))}
               editRequest={manualRequest} />
@@ -353,10 +393,10 @@ function BuyerWorkspace({ active, initial, onReset, onReturnOwn }: {
             <button type="button" className="pz-text-link" onClick={() => changeInput('text')}>有材料，先核对一份</button>
             <button type="button" className="pz-text-link" onClick={() => navigate('story', 'input')}>返回说明情况</button></div>}
         </section>
-        <CommunicationAssistant facts={buildFactSheet(transaction).facts} active={active && service === 'result'} demo={demo}
+        <CommunicationAssistant facts={buildFactSheet(transaction).facts} active={active && !home && service === 'result'} demo={demo}
           blockedReason={pendingReview ? REVIEW_HOLDS[pendingReview] : null} revisionKey={revisionKey} initialIntent={SCENARIO_INTENTS[scenario]} />
         {(hasConfirmed || pendingReview || demo) && <section className="pz-save-section"><h2>保存已核对的事实</h2>
-          {active && service === 'result' && <FactSheetExport transaction={transaction} pending={pendingReview} onReview={recoverReview} recoveryLabel={recoveryLabel} />}
+          {active && !home && service === 'result' && <FactSheetExport transaction={transaction} pending={pendingReview} onReview={recoverReview} recoveryLabel={recoveryLabel} />}
         </section>}
         <details className="pz-details mt-5"><summary>查看核对记录、原文与历史</summary><PaymentReviewResult state={paymentReview} onReview={() => navigate('fields', 'payment')} onLocate={locate} /></details>
         {!demo && <details className="pz-details mt-5"><summary>补充经过与材料清单（选填）</summary>
@@ -365,7 +405,7 @@ function BuyerWorkspace({ active, initial, onReset, onReturnOwn }: {
         </details>}
         {!demo && <details className="pz-details mt-5"><summary>用 AI 整理已确认内容（可选）</summary>
           <AISummarySection fields={pendingReview ? fields.map(f => ({ ...f, confirmed: false })) : fields}
-            active={active && service === 'result'} blockedReason={pendingReview ? REVIEW_HOLDS[pendingReview] : null} userContext={userContext}
+            active={active && !home && service === 'result'} blockedReason={pendingReview ? REVIEW_HOLDS[pendingReview] : null} userContext={userContext}
             evidenceVersion={revisionKey} onActivity={() => { localWork.current = true; }} />
         </details>}
       </div>
@@ -377,8 +417,9 @@ function BuyerWorkspace({ active, initial, onReset, onReturnOwn }: {
         </div></details>
       </div>
     </main>
-    <footer className="pz-footer">凭证与草稿不自动上传。输出仅供参考，不替代专业法律意见。
-      <details><summary>隐私与使用说明</summary><p>图片 / PDF 仅在本机预览，不自动读图。AI 仅在你查看发送范围并明确确认后发送少量文字；单据不含沟通稿、原文、单号、流水、个人陈述或 AI 摘要。分享前请检查个人信息，保留原始凭证。</p></details>
+    <footer className="pz-footer">
+      <details><summary><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M12 3 4 6v6c0 4 3 7 8 9 5-2 8-5 8-9V6Z" /><path d="m8 12 3 3 5-6" /></svg>仅本页暂存，刷新会清空 · 材料不自动上传</summary>
+        <p>图片 / PDF 仅在本机预览，不自动读图。AI 仅在你查看发送范围并明确确认后发送少量文字；单据不含沟通稿、原文、单号、流水、个人陈述或 AI 摘要。分享前请检查个人信息，保留原始凭证。输出仅供参考，不替代专业法律意见。</p></details>
     </footer>
     {active && resetOpen && <TransactionReplaceDialog mode="own" onConfirm={onReset} onCancel={cancelReset} />}
   </div>;
