@@ -19,7 +19,8 @@
 | `app/material-association.tsx` | 匹配理由、明确同单或先分开放；归入不等于确认金额 |
 | `app/payment-review.tsx`、`payment-review.css` | 实付候选、来源、选择理由及明确确认；支付缺口存在时只读，不显示可选项 |
 | `app/payment-review-result.tsx` | 实付结果与返回修改 |
-| `app/evidence-preview.tsx`、`extraction-review.tsx` | 本地图片/PDF预览和对照手填；本人回忆单列来源，不自动识图 |
+| `app/evidence-preview.tsx`、`extraction-review.tsx` | 图片/PDF 本机预览、换图撤回或明确保留转写、对照手填；本人回忆单列来源 |
+| `app/receipt-reader.tsx`、`lib/local-ocr.ts` | 图片按需识别、取消、校对后加入文字材料；[构建与复现说明](../docs/本机识别引擎.md) |
 | `app/fact-sheet-export.tsx`、`fact-sheet.css` | 事实单预览、TXT与打印；仅有效本人结果可导出，编辑阻塞期间不输出旧确认 |
 | `app/refund-review.tsx` | 退款阶段、待归属、否定和完整原文入口，不计算欠退或替代实付 |
 | `app/user-case-context.tsx` | 可选经过与处理诉求 |
@@ -40,7 +41,7 @@
 
 - 业务依据由交易状态及纯函数派生，不能根据界面隐藏与否恢复旧确认。新增第二份不撤掉原确认；撤回、换版及换单按真实依据失效，再次归入不会复活旧确认。
 - 本人和示例保留各自内存状态；切换阶段不销毁输入。刷新、关闭或明确新建本人交易会清空工作，没有数据库或进度恢复。
-- 图片/PDF只作本机预览和手填对照，无OCR。口述仅给本地建议，不自动生成已确认事实。
+- 图片经用户点击才在浏览器内识别；PDF 只预览和对照手填。图片转写与口述都不自动生成已确认事实。
 - 未提交的字段/材料编辑及已确认实付的修改共用事实单和AI阻塞边界，恢复入口回到对应原草稿。
 - 打印仅输出当前可导出的本人事实单；示例、无有效项、非结果阶段及阻塞状态快捷打印为空白。
 
