@@ -6,6 +6,8 @@
 
 # ---------- 依赖与构建产物（未来 Next.js 阶段使用） ----------
 node_modules/
+/public/ocr/
+.next-pz10*/
 .pnpm-store/
 .pnp
 .pnp.*
