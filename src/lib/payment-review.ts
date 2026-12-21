@@ -411,6 +411,7 @@ function invalidateDecision(state: PaymentReviewState, reason: string): PaymentR
 
 function revisionSnapshot(material: TextMaterial): TextMaterialVersion {
   return {
+    ...(material.transcript && { transcript: material.transcript }),
     version: material.version, title: material.title, text: material.text,
     identity: structuredClone(material.identity), identityIssues: structuredClone(material.identityIssues),
     candidates: structuredClone(material.candidates),
@@ -461,16 +462,19 @@ export function paymentReducer(state: PaymentReviewState, action: PaymentAction)
     case 'add-material': {
       if (state.materials.some((material) => material.id === action.id) || action.text.trim() === '') return state;
       const number = Math.max(0, ...state.materials.map((material) => material.number)) + 1;
+      const next = parseTextMaterial(action.id, number, action.title, action.text);
+      if (action.transcript) next.transcript = { ...action.transcript };
       return {
         ...state,
-        materials: [...state.materials, parseTextMaterial(action.id, number, action.title, action.text)],
+        materials: [...state.materials, next],
         notice: '新材料已保留在本机，尚未归入当前订单，不改变已确认金额。',
       };
     }
     case 'replace-material':
       if (action.text.trim() === '') return state;
       return updateMaterial(state, action.id, (material) => ({
-        ...parseTextMaterial(material.id, material.number, action.title, action.text, material.version + 1),
+        ...parseTextMaterial(material.id, material.number,
+          material.transcript && action.title === material.title ? '' : action.title, action.text, material.version + 1),
         history: [...material.history, revisionSnapshot(material)],
       }), '原文已替换为新版本，归属及相关确认需重新核对；旧版本保留在本机。');
     case 'remove-material': {
@@ -638,6 +642,7 @@ export function effectivePaymentField(state: PaymentReviewState): ExtractedField
     comparison.totals.some((entry) => sameRef(entry.ref, ref));
   const basis = decision && ref ? {
     kind: 'text' as const, materialId: ref.materialId, materialVersion: ref.version,
+    ...(original?.transcript && { fromTranscript: true }),
     candidateId: ref.candidateId, range: candidate?.range, method: candidate?.origin ?? 'manual',
     status: supported ? 'current' as const
       : material?.removed ? 'removed' as const

@@ -44,6 +44,7 @@ export type FieldBasis =
   | { kind: 'memory' }
   | {
       kind: 'text-field';
+      fromTranscript?: boolean;
       materialId: string;
       materialNumber: number;
       materialVersion: number;
@@ -54,6 +55,7 @@ export type FieldBasis =
     }
   | {
       kind: 'text';
+      fromTranscript?: boolean;
       materialId: string;
       materialVersion: number;
       candidateId: string;

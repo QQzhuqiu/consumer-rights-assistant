@@ -152,6 +152,7 @@ export function TextFieldReview({ state, fields, onFields, onEditingChange, onAc
         </div>;
       };
       return <div key={`${material.id}:${material.version}`} className="pz-source-review">
+        {material.transcript && <p className="pz-hint">材料 {material.number} · 图片转写{material.transcript.corrected ? '（已修改）' : ''} · 仅加入文字，事实需另行确认。</p>}
         {!eligible && <div className="pz-warning">
           <p>{state.target ? '这份尚未归入当前订单，不能混用确认。' : '这份尚未支持当前记录。可明确选一份单独整理，不会混用其他材料。'}</p>
           {!state.target && <button type="button" className={BUTTON} disabled={disabled} onClick={() => onAction({ type: 'select-standalone', materialId: material.id })}>只整理这份非金额信息</button>}
@@ -160,7 +161,7 @@ export function TextFieldReview({ state, fields, onFields, onEditingChange, onAc
           {renderSuggestion(suggestions[0], 0)}
           {suggestions.length > 1 && <details className="pz-details" open={focusField?.materialId === material.id && suggestions[0].key !== focusField.key ? true : undefined}><summary>其他可核对的信息</summary>{suggestions.slice(1).map((suggestion, index) => renderSuggestion(suggestion, index + 1))}</details>}
         </> : <p className="pz-hint">材料 {material.number} 暂无明确的店名、商品或日期原句。可补一份订单详情，或在更多核对中对照手填 / 单独确认回忆。</p>}
-        <details className="pz-details"><summary>查看材料 {material.number} 完整原文</summary>
+        <details className="pz-details"><summary>查看材料 {material.number} {material.transcript ? '校对文字' : '完整原文'}</summary>
           <p className="pz-hint">未提取全部对话金额或时间承诺，请自行对照；未展示不代表没有说过。</p><pre className="pz-original">{material.text}</pre>
         </details>
       </div>;
@@ -188,7 +189,7 @@ export function FileFieldReview({ material, fields, version, onFields, onEditing
   const kind = material.kind === 'pdf' ? 'PDF' : '截图';
   return <section className="mt-3 rounded-lg border border-ocean-border p-4" aria-label="就地对照手填">
     <h2 className="font-semibold text-ocean-deep">对照{kind}，先确认一项</h2>
-    <p className="mt-2 text-sm">本页没有读取图中文字。请你对照上方预览手填，确认后可直接保存，其余待补。</p>
+    <p className="mt-2 text-sm">{material.kind === 'pdf' ? 'PDF 不进行文字识别，请对照预览手填。' : '不想识别整张图？也可以只手填一项。'}确认后可直接保存，其余待补。</p>
     <label className="mt-2 block text-sm" htmlFor="file-fact-key">要确认的信息</label>
     <select id="file-fact-key" className={INPUT} value={key} onChange={e => setKey(e.target.value as ExtractionFieldKey)}>
       {keys.map(k => <option key={k.key} value={k.key}>{k.label}</option>)}

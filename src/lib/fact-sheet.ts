@@ -43,8 +43,9 @@ function sheetRow(transaction: TransactionState, field: ExtractedField): SheetRo
   if (!field.confirmed || !value || !canConfirmField(field) || !basis) return null;
 
   if (basis.kind === 'text-field') {
+    const material = transaction.paymentReview.materials.find(entry => entry.id === basis.materialId);
     return { key, label: FIELD_LABELS[key], value,
-      basis: `文本材料 ${basis.materialNumber} · 版本 ${basis.materialVersion} · ${basis.method === 'rule' ? '由文本提取后本人确认' : '对照文本手填'}` };
+      basis: `${material?.transcript ? '图片转写' : '文本材料'} ${basis.materialNumber} · 版本 ${basis.materialVersion} · ${basis.method === 'rule' ? '由文本提取后本人确认' : '对照文本手填'}` };
   }
   if (basis.kind === 'text') {
     // transactionFields 已完成同订单、支付、币种及冲突校验。这里仅核实展示的引用与数值吻合。
@@ -61,7 +62,7 @@ function sheetRow(transaction: TransactionState, field: ExtractedField): SheetRo
       : basis.range ? '人工核对录入' : '人工补充，未标注原句';
     return {
       key, label: '整单实付', value: `${value} ${decision.currency}`,
-      basis: `文本材料 ${material.number} · 版本 ${material.version} · ${method}`,
+      basis: `${material.transcript ? '图片转写' : '文本材料'} ${material.number} · 版本 ${material.version} · ${method}`,
     };
   }
 

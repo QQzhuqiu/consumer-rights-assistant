@@ -58,7 +58,7 @@ export function scenarioGuidance(
     scenario,
     suggestion: '先留一份能看清商品问题的照片。',
     reason: '记录具体哪里有问题、何时发现，再向客服说明希望检查或处理什么。',
-    preparation: '选一张商品问题截图或照片作对照，也可贴商品与售后说明。图片仅在本机预览，需要你手填核对，不会自动识图。',
+    preparation: '可选商品问题截图或照片作对照，也可贴商品与售后说明。图片上的文字可在本机识别，请对照原图校对。',
     primary: { label: '选问题照片作对照', action: 'file' },
   };
   if (scenario === 'payment') {

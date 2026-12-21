@@ -41,7 +41,10 @@ export type CandidateRef = {
   version: number;
   candidateId: string;
 };
+/** 只在本笔交易内追溯转写来源，原图、文件名均不进入文字材料。 */
+export type ImageTranscript = { imageId: string; corrected: boolean };
 export type TextMaterialVersion = {
+  transcript?: ImageTranscript;
   version: number;
   title: string;
   text: string;
@@ -81,7 +84,7 @@ export type PaymentReviewState = {
 };
 export type PaymentAction =
   | { type: 'select-standalone'; materialId: string }
-  | { type: 'add-material'; id: string; title: string; text: string }
+  | { type: 'add-material'; id: string; title: string; text: string; transcript?: ImageTranscript }
   | { type: 'replace-material'; id: string; title: string; text: string }
   | { type: 'remove-material'; id: string }
   | { type: 'unassign-material'; id: string }

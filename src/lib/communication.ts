@@ -94,8 +94,8 @@ export function buildCommunicationInput(facts: SheetRow[], intent: Communication
     if (!safeValue(key, value) || !validAmountSemantics(fact.label, value)) continue;
     // SheetRow的依据只有有限的正式事实来源；回忆、示例及失效状态不会被当作当前材料。
     const basis = fact.basis;
-    const rule = /^文本材料 \d+ · 版本 \d+ · (?:由文本提取后本人确认|本地规则提取)$/.test(basis);
-    const manual = /^文本材料 \d+ · 版本 \d+ · (?:对照文本手填|人工核对录入|人工补充，未标注原句)$/.test(basis) ||
+    const rule = /^(?:文本材料|图片转写) \d+ · 版本 \d+ · (?:由文本提取后本人确认|本地规则提取)$/.test(basis);
+    const manual = /^(?:文本材料|图片转写) \d+ · 版本 \d+ · (?:对照文本手填|人工核对录入|人工补充，未标注原句)$/.test(basis) ||
       /^本地凭证 · 版本 \d+ · 对照(?:截图|PDF)手填$/.test(basis);
     if (!rule && !manual) continue;
     const sourceKind: CommunicationFieldSource = rule ? 'rule-text' : 'material-manual';

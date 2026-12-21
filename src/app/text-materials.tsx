@@ -69,7 +69,8 @@ function OriginalText({
 
   return (
     <div className="mt-3">
-      <p className="text-xs font-medium text-slate-600">材料 {number} · 版本 {version.version} · 完整原文</p>
+      <p className="text-xs font-medium text-slate-600">材料 {number} · 版本 {version.version} · {version.transcript
+        ? `图片转写${version.transcript.corrected ? '（已修改）' : ''} · 仅保留校对后的文字` : '完整原文'}</p>
       <pre
         ref={rawRef}
         tabIndex={-1}

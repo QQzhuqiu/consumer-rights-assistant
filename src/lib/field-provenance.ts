@@ -67,12 +67,12 @@ export function formatFieldBasis(
   if (field.source === 'model') return '模型提取，尚需人工核对';
   if (field.basis?.kind === 'text-field') {
     const b = field.basis;
-    return `文本材料 ${b.materialNumber} · 版本 ${b.materialVersion} · ${b.method === 'rule' ? '由文本提取后本人确认' : '对照文本手填'} · ${b.status === 'current' ? '当前原句依据' : '依据已变更，需重新核对'}`;
+    return `${b.fromTranscript ? '图片转写' : '文本材料'} ${b.materialNumber} · 版本 ${b.materialVersion} · ${b.method === 'rule' ? '由文本提取后本人确认' : '对照文本手填'} · ${b.status === 'current' ? '当前原句依据' : '依据已变更，需重新核对'}`;
   }
   if (field.basis?.kind === 'text') {
     const basis = field.basis;
     const method = basis.method === 'rule' ? '本地规则提取' : '你对照文本手动核对';
-    return `${method} · 文本材料版本 ${basis.materialVersion}` +
+    return `${method} · ${basis.fromTranscript ? '图片转写' : '文本材料'}版本 ${basis.materialVersion}` +
       (basis.status === 'current' ? ' · 用户选择的当前依据' : ' · 原依据已撤回或变更，需重新核对');
   }
   if (field.source === 'unconfirmed') return '尚未填写依据';

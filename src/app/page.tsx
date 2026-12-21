@@ -119,6 +119,8 @@ function BuyerWorkspace({ active, home, design, homeVisit, onEnter, onDemo, init
   const canPreview = !pendingReview && hasConfirmed;
   const comparison = comparePaymentReview(paymentReview);
   const liveMaterials = paymentReview.materials.filter(m => !m.removed);
+  const transcript = material?.kind === 'image'
+    ? liveMaterials.find(item => item.transcript?.imageId === material.id) : undefined;
   const hasMaterials = liveMaterials.length > 0 || !!material;
   const refundRecords = buildRefundReview(paymentReview);
   const revisionKey = JSON.stringify([transaction.id, transaction.evidenceVersion, projectionRevisionKey(paymentReview), fields, userContext, scenario]);
@@ -195,7 +197,8 @@ function BuyerWorkspace({ active, home, design, homeVisit, onEnter, onDemo, init
   const setUserContext: Dispatch<SetStateAction<UserCaseContext>> = useCallback(action => {
     setTransaction(previous => ({ ...previous, userContext: typeof action === 'function' ? action(previous.userContext) : action }));
   }, []);
-  const onMaterialChange = useCallback((next: typeof material) => setTransaction(previous => changeTransactionMaterial(previous, next)), []);
+  const onMaterialChange = useCallback((next: typeof material, keepTranscript = false) =>
+    setTransaction(previous => changeTransactionMaterial(previous, next, keepTranscript)), []);
   const onPaymentAction = useCallback((action: PaymentAction) => setTransaction(previous => updateTransactionPayment(previous, action)), []);
   const locate = (ref: CandidateRef) => {
     setLocateTarget({ ...ref });
@@ -292,7 +295,7 @@ function BuyerWorkspace({ active, home, design, homeVisit, onEnter, onDemo, init
             <div key={m.id}><h2>材料 {m.number} · {m.title} · 版本 {m.version}</h2><pre className="pz-original">{m.text}</pre></div>)}
           <button type="button" className="pz-text-link" onClick={() => navigate('fields', 'payment')}>返回实付核对</button>
         </section> : <>
-          <p className="pz-hint">先加一份就好。原文留在本机；图片和 PDF 由你对照手填。</p>
+          <p className="pz-hint">先加一份就好。可以粘贴原文、识别截图文字，或对照 PDF 手填。</p>
           {recoveryField && <section data-field-recovery tabIndex={-1} className="pz-info">
             <h2>补充{FIELD_LABELS[recoveryField]}</h2>
             <p>{recoveryField === 'amount'
@@ -323,7 +326,16 @@ function BuyerWorkspace({ active, home, design, homeVisit, onEnter, onDemo, init
               <button type="button" className="pz-text-link" onClick={() => navigate('story', 'input')}>返回原口述（原文不变）</button></div>}
           </div>
           <div hidden={inputKind !== 'file'} data-evidence-focus tabIndex={-1}>
-            <EvidencePreview onMaterialChange={onMaterialChange} onCheckingChange={setCheckingFile} />
+            <EvidencePreview onMaterialChange={onMaterialChange} onCheckingChange={setCheckingFile}
+              visible={active && !home && service === 'materials' && inputKind === 'file'} transcript={transcript}
+              editing={editingField || editingTextFact || editingQuick || editingMaterial || editingPayment}
+              onAddTranscript={(imageId, text, corrected) => {
+                if (checkingFile || pendingReview || material?.id !== imageId || transcript) return;
+                onPaymentAction({ type: 'add-material', id: crypto.randomUUID(), title: '图片转写', text,
+                  transcript: { imageId, corrected } });
+                setFieldRecovery(null);
+                navigate('fields', liveMaterials.length ? 'association' : 'text-review');
+              }} />
             <FileFieldReview material={material} fields={fields} version={transaction.evidenceVersion} onFields={reviewedFields} onEditingChange={setEditingQuick} focusField={fileRequest} />
             {material && <button type="button" className={`${PRIMARY} mt-4`} onClick={() => navigate('result')}>查看当前结果</button>}
           </div>
@@ -372,7 +384,9 @@ function BuyerWorkspace({ active, home, design, homeVisit, onEnter, onDemo, init
             <button type="button" className="pz-text-link" onClick={() => changeInput('text')}>补退款详情原文</button>
             <button type="button" className="pz-text-link ml-4" onClick={() => navigate('result')}>先获取沟通参考</button></section>}
         </div>}
-        {hasMaterials && !demo && <div className="pz-review-actions"><button type="button" className="pz-text-link" onClick={() => changeInput('text')}>再补一份材料</button>
+        {hasMaterials && !demo && <div className="pz-review-actions">{transcript &&
+          <button type="button" className="pz-text-link" onClick={() => changeInput('file')}>再补一张截图</button>}
+          <button type="button" className="pz-text-link" onClick={() => changeInput('text')}>再补一份材料</button>
           <button type="button" className="pz-text-link" onClick={() => openManual()}>对照手填或修改</button></div>}
       </div>
       <div data-pz-panel="result" hidden={service !== 'result'}>
@@ -430,7 +444,7 @@ function BuyerWorkspace({ active, home, design, homeVisit, onEnter, onDemo, init
           if (overflow > 0) window.scrollBy({ top: Math.ceil(overflow), behavior: 'auto' });
         });
       }}><summary><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M12 3 4 6v6c0 4 3 7 8 9 5-2 8-5 8-9V6Z" /><path d="m8 12 3 3 5-6" /></svg>仅本页暂存，刷新会清空 · 材料不自动上传</summary>
-        <p>图片 / PDF 仅在本机预览，不自动读图。AI 仅在你查看发送范围并明确确认后发送少量文字；单据不含沟通稿、原文、单号、流水、个人陈述或 AI 摘要。分享前请检查个人信息，保留原始凭证。输出仅供参考，不替代专业法律意见。</p></details>
+        <p>图片在本机预览，点识别后才读取文字；PDF 仅预览。AI 仅在你查看发送范围并明确确认后发送少量文字；单据不含沟通稿、原文、单号、流水、个人陈述或 AI 摘要。分享前请检查个人信息，保留原始凭证。输出仅供参考，不替代专业法律意见。</p></details>
     </footer>
     {active && resetOpen && <TransactionReplaceDialog mode="own" onConfirm={onReset} onCancel={cancelReset} />}
   </div>;

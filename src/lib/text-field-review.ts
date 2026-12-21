@@ -61,6 +61,7 @@ export function makeTextField(
 ): ExtractedField[] {
   const basis: FieldBasis = {
     kind: 'text-field', materialId: material.id, materialNumber: material.number,
+    ...(material.transcript && { fromTranscript: true }),
     materialVersion: material.version, range: { start: suggestion.start, end: suggestion.end },
     quote: suggestion.quote, method, status: 'current',
   };

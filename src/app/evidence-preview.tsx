@@ -7,6 +7,9 @@ import {
   type LoadedEvidence,
 } from '@/lib/evidence-file';
 import type { LocalMaterial } from '@/types/extraction';
+import type { TextMaterial } from '@/types/payment-review';
+import ReceiptReader from './receipt-reader';
+import { PRIMARY } from './quick-intake';
 
 /**
  * 凭证选择与本地预览组件（阶段四）。
@@ -14,8 +17,8 @@ import type { LocalMaterial } from '@/types/extraction';
  * 严格边界：
  *   · 单文件；仅接受 JPEG / PNG / WebP / PDF，最大 10 MiB；
  *   · 文件只存在于浏览器内存，通过 URL.createObjectURL 生成预览地址；
- *   · **不发起任何网络请求**，不上传、不写入 localStorage/sessionStorage；
- *   · 不做 OCR、不做 AI 分析、不做数据库读写。
+ *   · 识别工具按需从本站加载，文件只在本页处理，无上传或持久化；
+ *   · 图片转写经本人校对后才能加入文字材料，PDF 只预览。
  *
  * evidence-file loader 在图片解码或 PDF 标识检查完成后才替换当前预览；
  * 新选择、移除和卸载使旧检查失效并回收对象 URL，失败保留原材料。
@@ -37,13 +40,22 @@ function formatFileSize(bytes: number): string {
 export default function EvidencePreview({
   onMaterialChange,
   onCheckingChange,
+  transcript,
+  onAddTranscript,
+  visible,
+  editing,
   demoMode = false,
 }: {
-  onMaterialChange: (material: LocalMaterial | null) => void;
+  onMaterialChange: (material: LocalMaterial | null, keepTranscript?: boolean) => void;
   onCheckingChange: (checking: boolean) => void;
+  transcript?: TextMaterial;
+  onAddTranscript: (imageId: string, text: string, corrected: boolean) => void;
+  visible: boolean;
+  editing: boolean;
   demoMode?: boolean;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const keepOnSelect = useRef(false);
 
   const loaderRef = useRef<ReturnType<typeof createEvidenceFileLoader> | null>(null);
 
@@ -69,6 +81,7 @@ export default function EvidencePreview({
     const input = inputRef.current;
     if (!input) return;
     const handleCancel = () => {
+      keepOnSelect.current = false;
       loaderRef.current?.cancelPending();
       setChecking(false);
       setNotice('已取消选择，现有凭证与核对内容保持原样。');
@@ -88,6 +101,8 @@ export default function EvidencePreview({
     async (event: React.ChangeEvent<HTMLInputElement>) => {
       if (demoMode) return;
       const file = event.target.files?.[0] ?? null;
+      const keep = keepOnSelect.current;
+      keepOnSelect.current = false;
       const loader = loaderRef.current;
       if (!loader) return;
       resetInputValue();
@@ -114,13 +129,13 @@ export default function EvidencePreview({
       }
       setError(null);
       setNotice(
-        replacing
-          ? '凭证已替换。依赖原凭证的字段保留为待核对草稿，请重新核对依据。'
-          : '凭证已在本地打开。请对照填写字段，并为每个字段选择填写依据。',
+        keep ? '已保留上一份校对文字。原图预览已关闭，依赖原图手填的内容需重新核对。'
+          : replacing ? '已换新文件。原图转写已移除，依赖旧材料的确认需重新核对。'
+          : outcome.evidence.kind === 'pdf' ? 'PDF 已在本机打开，请对照手填。' : null,
       );
       setPdfEmbedFailed(false);
       setSelected(outcome.evidence);
-      onMaterialChange(outcome.evidence.material);
+      onMaterialChange(outcome.evidence.material, keep);
     },
     [demoMode, onMaterialChange, resetInputValue],
   );
@@ -130,18 +145,19 @@ export default function EvidencePreview({
     setChecking(false);
     setSelected(null);
     setError(null);
-    setNotice('凭证已移除。依赖它的字段保留为待核对草稿。');
+    setNotice(transcript ? '已移除图片和关联转写，相关确认已撤销。' : '凭证已移除。依赖它的字段保留为待核对草稿。');
     setPdfEmbedFailed(false);
     resetInputValue();
     onMaterialChange(null);
-  }, [onMaterialChange, resetInputValue]);
+  }, [onMaterialChange, resetInputValue, transcript]);
 
   /**
    * 替换：清空 input 值后重新打开文件选择框。
    * 无论用户是否最终选中文件，现有预览都保持不变；选中新文件时走 handleFileChange
    * 的验证路径；验证成功前保留现有材料。
    */
-  const handleReplace = useCallback(() => {
+  const chooseNext = useCallback((keep: boolean) => {
+    keepOnSelect.current = keep;
     resetInputValue();
     inputRef.current?.click();
   }, [resetInputValue]);
@@ -158,14 +174,14 @@ export default function EvidencePreview({
         id="evidence-heading"
         className="text-base font-semibold text-slate-900 sm:text-lg"
       >
-        凭证本地预览
+        选择一份凭证
       </h2>
 
       <p id="evidence-hint" className="mt-2 text-sm leading-relaxed text-slate-600">
         支持 JPEG、PNG、WebP 图片与 PDF 文件，单个文件不超过 10 MiB。
         <br />
         <strong className="font-semibold text-slate-800">
-          文件仅在浏览器本地预览，不会上传服务器。
+          图片可在本机识别文字，PDF 仅预览。文件不会上传。
         </strong>
       </p>
       {demoMode && (
@@ -175,7 +191,7 @@ export default function EvidencePreview({
       )}
 
       {/* ---------- 原生文件选择控件 ---------- */}
-      <div className="mt-4">
+      <div className="mt-4" hidden={!!transcript}>
         <label
           htmlFor="evidence-file-input"
           className="block text-xs font-medium text-slate-700"
@@ -230,16 +246,16 @@ export default function EvidencePreview({
 
       {/* ---------- 已选择文件：预览 + 文件信息 ---------- */}
       {selected !== null && (
-        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="mt-4 grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
           {/* 预览区 */}
-          <div className="rounded-md border border-slate-200 bg-slate-50 p-3">
+          <div className="min-w-0 rounded-md border border-slate-200 bg-slate-50 p-3">
             {selected.kind === 'image' ? (
               /* eslint-disable-next-line @next/next/no-img-element --
                  本地对象 URL 由浏览器直接提供给 <img>，无法用 next/image 优化 */
               <img
                 src={selected.objectUrl}
                 alt={`本地预览：${selected.file.name}`}
-                className="mx-auto block max-h-[420px] w-auto max-w-full rounded object-contain"
+                className="mx-auto block max-h-72 w-auto max-w-full rounded object-contain lg:max-h-[420px]"
               />
             ) : pdfEmbedFailed ? (
               <div className="flex min-h-[240px] flex-col items-center justify-center rounded border border-dashed border-slate-300 bg-white px-4 py-8 text-center">
@@ -268,36 +284,21 @@ export default function EvidencePreview({
             )}
           </div>
 
-          {/* 文件信息 */}
-          <div className="flex flex-col rounded-md border border-slate-200 p-3">
-            <dl className="space-y-2 text-sm">
-              <div>
-                <dt className="text-xs font-medium text-slate-500">文件名</dt>
-                <dd className="mt-0.5 break-all text-slate-800">
-                  {selected.file.name}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs font-medium text-slate-500">类型</dt>
-                <dd className="mt-0.5 text-slate-800">{selected.typeLabel}</dd>
-              </div>
-              <div>
-                <dt className="text-xs font-medium text-slate-500">大小</dt>
-                <dd className="mt-0.5 text-slate-800">
-                  {formatFileSize(selected.file.size)}
-                </dd>
-              </div>
-            </dl>
-
-            <p className="mt-3 border-t border-slate-100 pt-3 text-xs leading-relaxed text-slate-500">
-              文件目前只保存在本页面的浏览器内存中。刷新或关闭页面后需要重新选择。
-            </p>
-
+          <div className="min-w-0">
+            {selected.kind === 'image' && (transcript ? <>
+              <p className="font-semibold text-ocean-deep" data-testid="ocr-retained">已加入材料 {transcript.number} · 图片转写</p>
+              <button type="button" data-testid="ocr-next" disabled={checking || editing} className={`${PRIMARY} mt-3`}
+                onClick={() => chooseNext(true)}>保留文字，再选一份</button>
+              <p className="pz-hint mt-2">保留校对文字，关闭当前图片。直接替换或移除会一并撤回这份转写。原图手填项换图后需重新核对。</p>
+            </> : <ReceiptReader key={selected.material.id} file={selected.file} visible={visible && !checking}
+              blocked={editing} onAdd={(text, corrected) => onAddTranscript(selected.material.id, text, corrected)} />)}
+            <p className="pz-hint mt-3 break-all">{selected.file.name} · {selected.typeLabel} · {formatFileSize(selected.file.size)}</p>
             <div className="mt-3 flex flex-wrap gap-2">
               <button
                 type="button"
                 data-testid="evidence-replace"
-                onClick={handleReplace}
+                onClick={() => chooseNext(false)}
+                disabled={!!transcript && editing}
                 className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
               >
                 替换文件
@@ -306,6 +307,7 @@ export default function EvidencePreview({
                 type="button"
                 data-testid="evidence-remove"
                 onClick={handleRemove}
+                disabled={!!transcript && editing}
                 className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
               >
                 移除文件

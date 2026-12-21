@@ -591,7 +591,7 @@ export default function ExtractionReview({
         </p>
       </div> : (
         <p className="mt-3 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-sm leading-relaxed text-slate-700">
-          由你手动填写，尚未进行自动识别。请逐字段选择「对照当前凭证手填」或「凭记忆填写」，
+          这里用于手动补充或修改。请逐字段选择「对照当前凭证手填」或「凭记忆填写」，
           再单独确认；尚不清楚的内容可以留空或明确确认为未知。
         </p>
       )}

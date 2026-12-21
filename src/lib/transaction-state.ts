@@ -130,6 +130,12 @@ export function updateTransactionPayment(
   state: TransactionState,
   action: PaymentAction,
 ): TransactionState {
+  if (action.type === 'add-material' && action.transcript) {
+    const image = state.material;
+    if (state.mode !== 'own' || image?.kind !== 'image' || action.transcript.imageId !== image.id ||
+        action.text.length > 20000 || state.paymentReview.materials.some(
+          m => !m.removed && m.transcript?.imageId === image.id)) return state;
+  }
   // 旧固定字段样例不具有文本交易身份；新的合成交易工厂则在自身状态内走真实材料链。
   if (state.mode === 'demo' && state.fields.some(field => field.source === 'fixture' || field.source === 'mock')) return state;
   const paymentReview = paymentReducer(state.paymentReview, action);
@@ -191,8 +197,17 @@ export function createDemoTransaction(id: number): TransactionState {
 export function changeTransactionMaterial(
   state: TransactionState,
   material: LocalMaterial | null,
+  keepTranscript = false,
 ): TransactionState {
   if (state.mode === 'demo' || state.material?.id === material?.id) return state;
+  // 只有明确「保留文字，再选一份」且下一份文件已验证成功，才让旧转写独立保留。
+  // 直接替换、移除仍按撤回原依据处理，已确认的原图手填项始终失效。
+  if (state.material?.kind === 'image' && !(keepTranscript && material)) {
+    const transcript = state.paymentReview.materials.find(
+      m => !m.removed && m.transcript?.imageId === state.material?.id,
+    );
+    if (transcript) state = updateTransactionPayment(state, { type: 'remove-material', id: transcript.id });
+  }
   return {
     ...state,
     fields: state.material === null
