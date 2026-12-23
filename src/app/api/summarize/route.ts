@@ -14,7 +14,7 @@ import type { AISummaryInput } from '@/types/ai-summary';
  * POST /api/summarize —— 「AI 事实整理摘要」服务端接口（阶段 7）。
  *
  * ============================================================================
- * 这是项目里唯一真正调用外部模型的地方
+ * 和客服沟通接口共用模型与服务端禁用开关
  * ============================================================================
  * 调用官方 DeepSeek 的 OpenAI 兼容文本接口，模型固定为 `deepseek-flash`。
  * 参与实际传输与模型契约的细节（接口地址、模型名、请求体、响应解释）全部在
@@ -79,6 +79,11 @@ export async function POST(request: Request) {
   }
 
   const input = validatedInput.input;
+
+  // 与客服沟通接口一致：禁用开关优先于密钥，禁止在仅本机模式下外发。
+  if (process.env.PZ_DISABLE_MODEL === '1') {
+    return localResponse(input, '当前服务仅使用本机整理，未调用模型。');
+  }
 
   // ---- 3. 读取服务端 API Key（缺失不是错误，直接给本地整理结果）----
   const apiKey = process.env.DEEPSEEK_API_KEY;
